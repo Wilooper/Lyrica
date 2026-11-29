@@ -74,6 +74,7 @@ def _meta_init(meta: dict | None) -> dict:
 	meta.setdefault("errors", [])
 	meta.setdefault("not_found", [])
 	meta.setdefault("skipped", [])
+	meta.setdefault("timed_out", [])
 	meta.setdefault("attempts", 0)
 	return meta
 
@@ -323,6 +324,12 @@ async def _try_phase(
 						return result
 					if result and best_fallback is None:
 						best_fallback = result
+			# Providers still running at the deadline neither failed nor said "no":
+			# record them so the caller never reads this as a definitive miss.
+			if pending and meta is not None:
+				meta["timed_out"].extend(
+					name for name, task in zip(eligible, tasks) if task in pending
+				)
 			return best_fallback
 		finally:
 			for task in tasks:
@@ -409,7 +416,7 @@ async def fetch_lyrics_controller(
 
 	# Distinguish "nobody has this song" from "every provider broke" or "the
 	# only answer was a wrong song". Only a clean absence may be negative-cached.
-	if meta["skipped"]:
+	if meta["skipped"] or meta["timed_out"]:
 		meta["outcome"] = "incomplete"
 	elif meta["errors"]:
 		meta["outcome"] = "error"

@@ -8,9 +8,15 @@ Normalization rules (from the Lyrica v2 design):
 
 * Unicode NFKC + case folding.
 * Drop ``feat.`` / ``ft.`` collaborators and their trailing text.
-* Drop noisy edition suffixes such as ``(Remastered)``, ``(Live)``, ``(Radio
-  Edit)``, ``(Deluxe Edition)``.
+* Drop edition noise that does not change the recording, such as
+  ``(Remastered)``, ``(Deluxe Edition)``, ``(Official Video)``, ``(Explicit)``.
 * Strip punctuation, collapse whitespace.
+
+Cache identity (:func:`normalize_identity`) additionally keeps *recording
+variants* apart. Live, acoustic, instrumental, remix, and radio-edit versions
+share a title but not their timestamps (or even their vocals), so serving the
+studio entry for them would return wrong sync. :func:`normalize_text` stays
+aggressive and is the right tool for fuzzy matching and search queries.
 """
 
 from __future__ import annotations
@@ -79,9 +85,56 @@ def normalize_text(value: str | None) -> str:
     return text.strip()
 
 
+# Markers that change the recording itself (timing, vocals), not just its label.
+_VARIANT_RE = re.compile(
+    r"\b(live|acoustic|instrumental|karaoke|demo|remix|radio\s+edit"
+    r"|(?:extended|club|dub)\s+mix|sped\s+up|slowed|reverb|a\s+cappella|acapella)\b"
+)
+_DASH_SPLIT_RE = re.compile(r"\s[-\u2013\u2014]\s")
+
+
+def variant_tags(value: str | None) -> tuple[str, ...]:
+    """Return sorted recording-variant tags found in a title's decorations.
+
+    Only bracketed segments and `` - suffix`` tails are inspected, so a title
+    word such as ``Live Forever`` is not mistaken for a live version.
+    """
+    if not value:
+        return ()
+    text = unicodedata.normalize("NFKC", str(value)).casefold()
+    segments = [match.group(0) for match in _BRACKET_RE.finditer(text)]
+    segments.extend(_DASH_SPLIT_RE.split(text)[1:])
+    tags = {
+        _WS_RE.sub(" ", match.group(1))
+        for segment in segments
+        for match in _VARIANT_RE.finditer(segment)
+    }
+    return tuple(sorted(tags))
+
+
+def _identity_text(value: str | None) -> str:
+    """Canonical text that never collapses a non-empty input to ``""``."""
+    normalized = normalize_text(value)
+    if normalized or not value:
+        return normalized
+    # Punctuation-only or decoration-only input ("!!!", "(Live)"): keep the
+    # folded raw text so distinct titles do not share one cache entry.
+    raw = _WS_RE.sub(" ", unicodedata.normalize("NFKC", str(value)).casefold()).strip()
+    return f"raw:{raw}" if raw else ""
+
+
 def normalize_identity(artist: str | None, song: str | None) -> tuple[str, str]:
-    """Return ``(artist, title)`` in canonical form."""
-    return normalize_text(artist), normalize_text(song)
+    """Return the ``(artist, title)`` cache identity.
+
+    The title carries a ``|tag,tag`` suffix when it names a recording variant.
+    ``|`` cannot occur in normalized text (punctuation is stripped), so the
+    suffix can never collide with a real title.
+    """
+    title = _identity_text(song)
+    tags = variant_tags(song)
+    if tags:
+        title = f"{title}|{','.join(tags)}"
+    return _identity_text(artist), title
 
 
 def normalize_sequence(sequence) -> str:

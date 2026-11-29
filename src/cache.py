@@ -13,7 +13,7 @@ logger = get_logger("cache")
 # Ensure cache directory exists for disk cache fallback
 os.makedirs(CACHE_DIR, exist_ok=True)
 
-CACHE_VERSION = "v6"  # bump this if response format or stored shape changes
+CACHE_VERSION = "v7"  # bump this if response format, stored shape, or key identity changes
 
 # Resolved once at import time — getenv() in cache hot paths is measurable
 # under high request rates and makes TTLs inconsistent mid-request.

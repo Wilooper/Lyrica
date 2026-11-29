@@ -227,6 +227,54 @@ def _has_lyrics_content(result: dict | None) -> bool:
     return bool(data.get("timed_lyrics"))
 
 
+def _negative_scopes(timestamps: bool, word_level: bool, syllabus: bool, pass_param: bool):
+    """Return ``(write_scope, read_scopes)`` for the negative cache.
+
+    A "not found" only covers the providers that were actually asked. Word and
+    syllable requests are restricted to the word-capable providers, so their
+    miss says nothing about the general providers and must not hide the song
+    from plain/line requests. A line-level miss asks every provider (any result
+    counts as a fallback), so it does imply the narrower scopes.
+    """
+    if not timestamps:
+        return "plain", ("plain", "line")
+    if (word_level or syllabus) and not pass_param:
+        return "word", ("word", "line")
+    return "line", ("line",)
+
+
+def _negative_key(raw_key: str, scope: str) -> str:
+    return f"{raw_key}:nf:{scope}"
+
+
+def _negative_hit(raw_key: str, scopes) -> bool:
+    return any(negative_cache.get(_negative_key(raw_key, scope)) for scope in scopes)
+
+
+def _miss_is_definitive(meta: dict) -> bool:
+    """True only if every provider that was tried gave a clean answer.
+
+    Errors, quota/breaker skips, and fast-mode timeouts are transient; caching
+    them as "this tier is unavailable" would block retries for an hour.
+    """
+    return not (meta.get("errors") or meta.get("skipped") or meta.get("timed_out"))
+
+
+def _view_is_cacheable(wanted_tier: str, actual_tier: str | None, meta: dict | None) -> bool:
+    """Decide whether a rendered view may be cached under the requested tier.
+
+    A view that fell short of the requested tier only gets cached when the
+    shortfall is settled (served from cache, or every provider answered
+    cleanly). Caching a degraded view after a transient upstream failure would
+    pin the lower tier for the whole TTL even though the raw entry gets
+    upgraded on the next request.
+    """
+    if tier_rank(actual_tier) >= tier_rank(wanted_tier):
+        return True
+    meta = meta or {}
+    return meta.get("outcome") == "hit" or _miss_is_definitive(meta)
+
+
 def _get_raw_lyrics(
     artist: str,
     song: str,
@@ -261,7 +309,11 @@ def _get_raw_lyrics(
     if cached and negative_cache.get(upgrade_marker):
         return cached[0], cached[1], raw_key, {"outcome": "hit"}
 
-    if negative_cache.get(raw_key):
+    neg_write_scope, neg_read_scopes = _negative_scopes(timestamps, word_level, syllabus, pass_param)
+    if _negative_hit(raw_key, neg_read_scopes):
+        if cached:
+            # The song exists at a lower tier; the miss only covers this tier.
+            return cached[0], cached[1], raw_key, {"outcome": "hit"}
         return None, None, raw_key, {"outcome": "not_found"}
 
     with singleflight.run(raw_key, timeout=70) as leader:
@@ -271,7 +323,7 @@ def _get_raw_lyrics(
             cached = load_raw(raw_key)
             if cached:
                 return cached[0], cached[1], raw_key, {"outcome": "hit"}
-            if negative_cache.get(raw_key):
+            if _negative_hit(raw_key, neg_read_scopes):
                 return None, None, raw_key, {"outcome": "not_found"}
             return None, None, raw_key, {"outcome": "incomplete"}
 
@@ -280,7 +332,7 @@ def _get_raw_lyrics(
         cached = load_raw(raw_key)
         if cached and tier_rank(cached[1]) >= tier_rank(wanted):
             return cached[0], cached[1], raw_key, {"outcome": "hit"}
-        if not cached and negative_cache.get(raw_key):
+        if not cached and _negative_hit(raw_key, neg_read_scopes):
             return None, None, raw_key, {"outcome": "not_found"}
 
         meta: dict = {}
@@ -317,12 +369,12 @@ def _get_raw_lyrics(
                     save_raw(raw_key, result, detected)
                 except Exception as exc:
                     logger.warning("Raw cache save failed for %r - %r: %s", artist, song, exc)
-            if tier_rank(detected) < tier_rank(wanted):
+            if tier_rank(detected) < tier_rank(wanted) and _miss_is_definitive(meta):
                 negative_cache.set(upgrade_marker, "tier_unavailable")
             return result, detected, raw_key, meta
 
-        if meta.get("outcome") == "not_found":
-            negative_cache.set(raw_key, "not_found")
+        if meta.get("outcome") == "not_found" and not lower_tier_fallback:
+            negative_cache.set(_negative_key(raw_key, neg_write_scope), "not_found")
         elif meta.get("outcome") == "error":
             logger.warning(
                 "All providers errored for %r - %r (attempts=%s, errors=%s)",
@@ -334,8 +386,10 @@ def _get_raw_lyrics(
 
         if lower_tier_fallback:
             # Remember that this tier could not be upgraded so the next request
-            # for it serves the lower tier without another upstream call.
-            negative_cache.set(upgrade_marker, "tier_unavailable")
+            # for it serves the lower tier without another upstream call. Only
+            # a definitive miss is remembered; transient failures retry.
+            if _miss_is_definitive(meta):
+                negative_cache.set(upgrade_marker, "tier_unavailable")
             return lower_tier_fallback[0], lower_tier_fallback[1], raw_key, meta
         return None, None, raw_key, meta
 
@@ -904,8 +958,9 @@ def register_routes(app):
         if result.get("status") == "success":
             try:
                 body = _serialize_json(result)
-                save_view(view_key, result, body)
-                logger.info(f"Result cached for {artist} - {song}")
+                if _view_is_cacheable(requested_tier(timestamps, word_level, syllabus), _raw_tier, _raw_meta):
+                    save_view(view_key, result, body)
+                    logger.info(f"Result cached for {artist} - {song}")
                 return _cached_response(body, cache_label="MISS")
             except Exception as e:
                 logger.warning(f"Cache save failed: {str(e)}")
@@ -1013,10 +1068,11 @@ def register_routes(app):
             payload["rom"] = romanized
 
         body = _serialize_json(payload)
-        try:
-            save_view(view_key, payload, body)
-        except Exception as exc:
-            logger.warning("v2 view cache save failed: %s", exc)
+        if _view_is_cacheable(tier, actual, raw_meta):
+            try:
+                save_view(view_key, payload, body)
+            except Exception as exc:
+                logger.warning("v2 view cache save failed: %s", exc)
         return _cached_response(body, cache_label="MISS")
 
     @app.route("/v2/capabilities", methods=["GET"])

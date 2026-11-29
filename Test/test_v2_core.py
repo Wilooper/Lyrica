@@ -91,11 +91,11 @@ def _line_result(artist="Test Artist", title="Test Song"):
     }
 
 
-def _word_result():
+def _word_result(artist="Test Artist", title="Test Song"):
     return {
         "source": "fake",
-        "artist": "Test Artist",
-        "title": "Test Song",
+        "artist": artist,
+        "title": title,
         "lyrics": "line one",
         "hasTimestamps": True,
         "sync_level": "syllable",
@@ -122,7 +122,7 @@ def _word_result():
 def test_normalizer_collapses_edition_noise():
     assert normalize_identity("The  Beatles", "Hey Jude (Remastered)") == ("the beatles", "hey jude")
     assert normalize_identity("Daft Punk", "Get Lucky (feat. Pharrell Williams)") == ("daft punk", "get lucky")
-    assert normalize_identity("ARTIST", "Song - Live")[1] == "song"
+    assert normalize_identity("ARTIST", "Song - Live")[1] != "song"  # live is a different recording
     assert normalize_identity("ARTIST", "Song (Official Video)")[1] == "song"
     assert normalize_identity("ARTIST", "Song - Official Music Video")[1] == "song"
     assert normalize_identity("ARTIST", "Song - 2011 Remaster")[1] == "song"
@@ -550,3 +550,112 @@ def test_clear_cache_clears_negative_entries():
     result = clear_cache()
     assert negative_cache.get("some-key") is None
     assert "negative_items_cleared" in result
+
+
+# ── Regression tests: negative-cache scope, transient upgrade failures, identity ──
+
+class _FlakyFetcher:
+    """Raises on the first call, then returns ``result``."""
+
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+
+    async def fetch(self, artist, song, timestamps=False, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("upstream 503")
+        return self.result
+
+
+def test_word_tier_miss_does_not_poison_other_tiers(client, registry):
+    """A miss from the word-capable providers must not hide the song from line/plain."""
+    artist, song = "ScopeArtist", "ScopeSong"
+    registry["lrcmux"] = _FakeFetcher(None)  # word-capable, does not have the song
+    registry["fake"] = _FakeFetcher(_line_result(artist, song))  # general provider has it
+
+    word = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=word")
+    assert word.status_code == 404
+
+    line = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=line")
+    assert line.status_code == 200
+    assert line.get_json()["tier"] == "line"
+
+
+def test_transient_upgrade_failure_is_not_cached(client, registry):
+    """A provider error during a tier upgrade must not pin the lower tier."""
+    artist, song = "TransientArtist", "TransientSong"
+    key = make_lyrics_cache_key(artist, song)
+    save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
+
+    flaky = _FlakyFetcher(_word_result(artist, song))
+    registry["lrcmux"] = flaky
+    url = f"/v2/lyrics?artist={artist}&song={song}&tier=word"
+
+    first = client.get(url)
+    assert first.status_code == 200
+    assert first.get_json()["tier"] == "line"  # served the cached lower tier
+    assert flaky.calls == 1
+
+    second = client.get(url)  # neither the marker nor the view cache may block this
+    assert second.status_code == 200
+    assert flaky.calls == 2  # the upgrade was retried
+    assert second.get_json()["tier"] == "word"
+
+
+def test_clean_upgrade_miss_is_still_cached(client, registry):
+    """A definitive 'no word sync' answer should still stop repeated upstream calls."""
+    artist, song = "CleanMissArtist", "CleanMissSong"
+    key = make_lyrics_cache_key(artist, song)
+    save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
+
+    lrcmux = _FakeFetcher(None)
+    registry["lrcmux"] = lrcmux
+
+    for _ in range(3):
+        response = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=word")
+        assert response.status_code == 200
+        assert response.get_json()["tier"] == "line"
+    assert lrcmux.calls == 1
+
+
+def test_fast_mode_timeout_is_not_reported_as_not_found(registry):
+    """If one provider timed out, 'nobody has it' must not be claimed."""
+    from src.fetch_controller import fetch_lyrics_controller
+
+    registry["a"] = _FakeFetcher(None)
+    registry["b"] = _FakeFetcher(None, delay=5.0)
+    meta: dict = {}
+    result = asyncio.run(
+        fetch_lyrics_controller(
+            "Artist", "Song", sequence="a,b", fast_mode=True, fast_timeout=1, meta=meta
+        )
+    )
+    assert result["status"] == "error"
+    assert meta["outcome"] == "incomplete"
+    assert meta["timed_out"] == ["b"]
+
+
+def test_identity_keeps_recording_variants_apart():
+    live = normalize_identity("Artist", "Song (Live)")
+    studio = normalize_identity("Artist", "Song")
+    assert live != studio
+    assert normalize_identity("Artist", "Song - Live at Wembley") != studio
+    assert normalize_identity("Artist", "Song (Acoustic)") != studio
+    assert normalize_identity("Artist", "Song (Instrumental)") != studio
+    assert normalize_identity("Artist", "Song (Radio Edit)") != studio
+    assert normalize_identity("Artist", "Song (Remix)") != studio
+    assert normalize_identity("Artist", "Song (Live)") == normalize_identity("ARTIST", "song - live")
+    # Same recording, different decoration: still shares one entry.
+    assert normalize_identity("Artist", "Song (Remastered 2011)") == studio
+    assert normalize_identity("Artist", "Song (feat. Someone)") == studio
+    assert normalize_identity("Artist", "Song (Official Video)") == studio
+    assert normalize_identity("Artist", "Song (Explicit)") == studio
+    # A title word is not a variant marker.
+    assert normalize_identity("Artist", "Live Forever")[1] == "live forever"
+
+
+def test_punctuation_only_titles_do_not_collide():
+    assert normalize_identity("Artist", "!!!")[1] != normalize_identity("Artist", "???")[1]
+    assert normalize_identity("Artist", "(Live)")[1] != ""
+    assert make_lyrics_cache_key("Artist", "!!!") != make_lyrics_cache_key("Artist", "???")

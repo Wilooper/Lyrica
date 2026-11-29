@@ -1,0 +1,432 @@
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/Test/test_v2_core.py Lyrica-2-beta-rollout/Test/test_v2_core.py
+--- a/Test/test_v2_core.py	2026-11-04 16:15:41.000000000 +0000
++++ b/Test/test_v2_core.py	2026-11-29 12:31:21.673897906 +0000
+@@ -91,11 +91,11 @@
+     }
+ 
+ 
+-def _word_result():
++def _word_result(artist="Test Artist", title="Test Song"):
+     return {
+         "source": "fake",
+-        "artist": "Test Artist",
+-        "title": "Test Song",
++        "artist": artist,
++        "title": title,
+         "lyrics": "line one",
+         "hasTimestamps": True,
+         "sync_level": "syllable",
+@@ -122,7 +122,7 @@
+ def test_normalizer_collapses_edition_noise():
+     assert normalize_identity("The  Beatles", "Hey Jude (Remastered)") == ("the beatles", "hey jude")
+     assert normalize_identity("Daft Punk", "Get Lucky (feat. Pharrell Williams)") == ("daft punk", "get lucky")
+-    assert normalize_identity("ARTIST", "Song - Live")[1] == "song"
++    assert normalize_identity("ARTIST", "Song - Live")[1] != "song"  # live is a different recording
+     assert normalize_identity("ARTIST", "Song (Official Video)")[1] == "song"
+     assert normalize_identity("ARTIST", "Song - Official Music Video")[1] == "song"
+     assert normalize_identity("ARTIST", "Song - 2011 Remaster")[1] == "song"
+@@ -550,3 +550,112 @@
+     result = clear_cache()
+     assert negative_cache.get("some-key") is None
+     assert "negative_items_cleared" in result
++
++
++# ── Regression tests: negative-cache scope, transient upgrade failures, identity ──
++
++class _FlakyFetcher:
++    """Raises on the first call, then returns ``result``."""
++
++    def __init__(self, result):
++        self.result = result
++        self.calls = 0
++
++    async def fetch(self, artist, song, timestamps=False, **kwargs):
++        self.calls += 1
++        if self.calls == 1:
++            raise RuntimeError("upstream 503")
++        return self.result
++
++
++def test_word_tier_miss_does_not_poison_other_tiers(client, registry):
++    """A miss from the word-capable providers must not hide the song from line/plain."""
++    artist, song = "ScopeArtist", "ScopeSong"
++    registry["lrcmux"] = _FakeFetcher(None)  # word-capable, does not have the song
++    registry["fake"] = _FakeFetcher(_line_result(artist, song))  # general provider has it
++
++    word = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=word")
++    assert word.status_code == 404
++
++    line = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=line")
++    assert line.status_code == 200
++    assert line.get_json()["tier"] == "line"
++
++
++def test_transient_upgrade_failure_is_not_cached(client, registry):
++    """A provider error during a tier upgrade must not pin the lower tier."""
++    artist, song = "TransientArtist", "TransientSong"
++    key = make_lyrics_cache_key(artist, song)
++    save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
++
++    flaky = _FlakyFetcher(_word_result(artist, song))
++    registry["lrcmux"] = flaky
++    url = f"/v2/lyrics?artist={artist}&song={song}&tier=word"
++
++    first = client.get(url)
++    assert first.status_code == 200
++    assert first.get_json()["tier"] == "line"  # served the cached lower tier
++    assert flaky.calls == 1
++
++    second = client.get(url)  # neither the marker nor the view cache may block this
++    assert second.status_code == 200
++    assert flaky.calls == 2  # the upgrade was retried
++    assert second.get_json()["tier"] == "word"
++
++
++def test_clean_upgrade_miss_is_still_cached(client, registry):
++    """A definitive 'no word sync' answer should still stop repeated upstream calls."""
++    artist, song = "CleanMissArtist", "CleanMissSong"
++    key = make_lyrics_cache_key(artist, song)
++    save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
++
++    lrcmux = _FakeFetcher(None)
++    registry["lrcmux"] = lrcmux
++
++    for _ in range(3):
++        response = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=word")
++        assert response.status_code == 200
++        assert response.get_json()["tier"] == "line"
++    assert lrcmux.calls == 1
++
++
++def test_fast_mode_timeout_is_not_reported_as_not_found(registry):
++    """If one provider timed out, 'nobody has it' must not be claimed."""
++    from src.fetch_controller import fetch_lyrics_controller
++
++    registry["a"] = _FakeFetcher(None)
++    registry["b"] = _FakeFetcher(None, delay=5.0)
++    meta: dict = {}
++    result = asyncio.run(
++        fetch_lyrics_controller(
++            "Artist", "Song", sequence="a,b", fast_mode=True, fast_timeout=1, meta=meta
++        )
++    )
++    assert result["status"] == "error"
++    assert meta["outcome"] == "incomplete"
++    assert meta["timed_out"] == ["b"]
++
++
++def test_identity_keeps_recording_variants_apart():
++    live = normalize_identity("Artist", "Song (Live)")
++    studio = normalize_identity("Artist", "Song")
++    assert live != studio
++    assert normalize_identity("Artist", "Song - Live at Wembley") != studio
++    assert normalize_identity("Artist", "Song (Acoustic)") != studio
++    assert normalize_identity("Artist", "Song (Instrumental)") != studio
++    assert normalize_identity("Artist", "Song (Radio Edit)") != studio
++    assert normalize_identity("Artist", "Song (Remix)") != studio
++    assert normalize_identity("Artist", "Song (Live)") == normalize_identity("ARTIST", "song - live")
++    # Same recording, different decoration: still shares one entry.
++    assert normalize_identity("Artist", "Song (Remastered 2011)") == studio
++    assert normalize_identity("Artist", "Song (feat. Someone)") == studio
++    assert normalize_identity("Artist", "Song (Official Video)") == studio
++    assert normalize_identity("Artist", "Song (Explicit)") == studio
++    # A title word is not a variant marker.
++    assert normalize_identity("Artist", "Live Forever")[1] == "live forever"
++
++
++def test_punctuation_only_titles_do_not_collide():
++    assert normalize_identity("Artist", "!!!")[1] != normalize_identity("Artist", "???")[1]
++    assert normalize_identity("Artist", "(Live)")[1] != ""
++    assert make_lyrics_cache_key("Artist", "!!!") != make_lyrics_cache_key("Artist", "???")
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/docs/architecture/caching.md Lyrica-2-beta-rollout/docs/architecture/caching.md
+--- a/docs/architecture/caching.md	2026-11-04 16:15:41.000000000 +0000
++++ b/docs/architecture/caching.md	2026-11-29 12:31:55.826647199 +0000
+@@ -8,7 +8,7 @@
+ 
+ ```mermaid
+ graph TD
+-    Query[Incoming Request] --> Key["Canonical Key (v6)"]
++    Query[Incoming Request] --> Key["Canonical Key (v7)"]
+     Key --> View{"View Cache<br/>pre-serialized body"}
+     View -- Hit (~0.2 ms) --> Return[Return Response]
+     View -- Miss --> Raw{"Raw Lyrics Cache<br/>richest tier"}
+@@ -33,7 +33,7 @@
+ 
+ ---
+ 
+-## Cache Key Formulation (`CACHE_VERSION = "v6"`)
++## Cache Key Formulation (`CACHE_VERSION = "v7"`)
+ 
+ Lyrica uses **two keys** instead of one flag-heavy key:
+ 
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/src/cache.py Lyrica-2-beta-rollout/src/cache.py
+--- a/src/cache.py	2026-11-04 16:15:41.000000000 +0000
++++ b/src/cache.py	2026-11-29 12:30:26.048784199 +0000
+@@ -13,7 +13,7 @@
+ # Ensure cache directory exists for disk cache fallback
+ os.makedirs(CACHE_DIR, exist_ok=True)
+ 
+-CACHE_VERSION = "v6"  # bump this if response format or stored shape changes
++CACHE_VERSION = "v7"  # bump this if response format, stored shape, or key identity changes
+ 
+ # Resolved once at import time — getenv() in cache hot paths is measurable
+ # under high request rates and makes TTLs inconsistent mid-request.
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/src/core/normalizer.py Lyrica-2-beta-rollout/src/core/normalizer.py
+--- a/src/core/normalizer.py	2026-11-04 16:15:41.000000000 +0000
++++ b/src/core/normalizer.py	2026-11-29 12:30:36.273036466 +0000
+@@ -8,9 +8,15 @@
+ 
+ * Unicode NFKC + case folding.
+ * Drop ``feat.`` / ``ft.`` collaborators and their trailing text.
+-* Drop noisy edition suffixes such as ``(Remastered)``, ``(Live)``, ``(Radio
+-  Edit)``, ``(Deluxe Edition)``.
++* Drop edition noise that does not change the recording, such as
++  ``(Remastered)``, ``(Deluxe Edition)``, ``(Official Video)``, ``(Explicit)``.
+ * Strip punctuation, collapse whitespace.
++
++Cache identity (:func:`normalize_identity`) additionally keeps *recording
++variants* apart. Live, acoustic, instrumental, remix, and radio-edit versions
++share a title but not their timestamps (or even their vocals), so serving the
++studio entry for them would return wrong sync. :func:`normalize_text` stays
++aggressive and is the right tool for fuzzy matching and search queries.
+ """
+ 
+ from __future__ import annotations
+@@ -79,9 +85,56 @@
+     return text.strip()
+ 
+ 
++# Markers that change the recording itself (timing, vocals), not just its label.
++_VARIANT_RE = re.compile(
++    r"\b(live|acoustic|instrumental|karaoke|demo|remix|radio\s+edit"
++    r"|(?:extended|club|dub)\s+mix|sped\s+up|slowed|reverb|a\s+cappella|acapella)\b"
++)
++_DASH_SPLIT_RE = re.compile(r"\s[-\u2013\u2014]\s")
++
++
++def variant_tags(value: str | None) -> tuple[str, ...]:
++    """Return sorted recording-variant tags found in a title's decorations.
++
++    Only bracketed segments and `` - suffix`` tails are inspected, so a title
++    word such as ``Live Forever`` is not mistaken for a live version.
++    """
++    if not value:
++        return ()
++    text = unicodedata.normalize("NFKC", str(value)).casefold()
++    segments = [match.group(0) for match in _BRACKET_RE.finditer(text)]
++    segments.extend(_DASH_SPLIT_RE.split(text)[1:])
++    tags = {
++        _WS_RE.sub(" ", match.group(1))
++        for segment in segments
++        for match in _VARIANT_RE.finditer(segment)
++    }
++    return tuple(sorted(tags))
++
++
++def _identity_text(value: str | None) -> str:
++    """Canonical text that never collapses a non-empty input to ``""``."""
++    normalized = normalize_text(value)
++    if normalized or not value:
++        return normalized
++    # Punctuation-only or decoration-only input ("!!!", "(Live)"): keep the
++    # folded raw text so distinct titles do not share one cache entry.
++    raw = _WS_RE.sub(" ", unicodedata.normalize("NFKC", str(value)).casefold()).strip()
++    return f"raw:{raw}" if raw else ""
++
++
+ def normalize_identity(artist: str | None, song: str | None) -> tuple[str, str]:
+-    """Return ``(artist, title)`` in canonical form."""
+-    return normalize_text(artist), normalize_text(song)
++    """Return the ``(artist, title)`` cache identity.
++
++    The title carries a ``|tag,tag`` suffix when it names a recording variant.
++    ``|`` cannot occur in normalized text (punctuation is stripped), so the
++    suffix can never collide with a real title.
++    """
++    title = _identity_text(song)
++    tags = variant_tags(song)
++    if tags:
++        title = f"{title}|{','.join(tags)}"
++    return _identity_text(artist), title
+ 
+ 
+ def normalize_sequence(sequence) -> str:
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/src/fetch_controller.py Lyrica-2-beta-rollout/src/fetch_controller.py
+--- a/src/fetch_controller.py	2026-11-04 16:15:41.000000000 +0000
++++ b/src/fetch_controller.py	2026-11-29 12:30:26.047956178 +0000
+@@ -74,6 +74,7 @@
+ 	meta.setdefault("errors", [])
+ 	meta.setdefault("not_found", [])
+ 	meta.setdefault("skipped", [])
++	meta.setdefault("timed_out", [])
+ 	meta.setdefault("attempts", 0)
+ 	return meta
+ 
+@@ -323,6 +324,12 @@
+ 						return result
+ 					if result and best_fallback is None:
+ 						best_fallback = result
++			# Providers still running at the deadline neither failed nor said "no":
++			# record them so the caller never reads this as a definitive miss.
++			if pending and meta is not None:
++				meta["timed_out"].extend(
++					name for name, task in zip(eligible, tasks) if task in pending
++				)
+ 			return best_fallback
+ 		finally:
+ 			for task in tasks:
+@@ -409,7 +416,7 @@
+ 
+ 	# Distinguish "nobody has this song" from "every provider broke" or "the
+ 	# only answer was a wrong song". Only a clean absence may be negative-cached.
+-	if meta["skipped"]:
++	if meta["skipped"] or meta["timed_out"]:
+ 		meta["outcome"] = "incomplete"
+ 	elif meta["errors"]:
+ 		meta["outcome"] = "error"
+diff -ruN '--exclude=__pycache__' '--exclude=.pytest_cache' '--exclude=cache' '--exclude=*.pyc' a/src/router.py Lyrica-2-beta-rollout/src/router.py
+--- a/src/router.py	2026-11-04 16:15:41.000000000 +0000
++++ b/src/router.py	2026-11-29 12:31:21.656387554 +0000
+@@ -227,6 +227,54 @@
+     return bool(data.get("timed_lyrics"))
+ 
+ 
++def _negative_scopes(timestamps: bool, word_level: bool, syllabus: bool, pass_param: bool):
++    """Return ``(write_scope, read_scopes)`` for the negative cache.
++
++    A "not found" only covers the providers that were actually asked. Word and
++    syllable requests are restricted to the word-capable providers, so their
++    miss says nothing about the general providers and must not hide the song
++    from plain/line requests. A line-level miss asks every provider (any result
++    counts as a fallback), so it does imply the narrower scopes.
++    """
++    if not timestamps:
++        return "plain", ("plain", "line")
++    if (word_level or syllabus) and not pass_param:
++        return "word", ("word", "line")
++    return "line", ("line",)
++
++
++def _negative_key(raw_key: str, scope: str) -> str:
++    return f"{raw_key}:nf:{scope}"
++
++
++def _negative_hit(raw_key: str, scopes) -> bool:
++    return any(negative_cache.get(_negative_key(raw_key, scope)) for scope in scopes)
++
++
++def _miss_is_definitive(meta: dict) -> bool:
++    """True only if every provider that was tried gave a clean answer.
++
++    Errors, quota/breaker skips, and fast-mode timeouts are transient; caching
++    them as "this tier is unavailable" would block retries for an hour.
++    """
++    return not (meta.get("errors") or meta.get("skipped") or meta.get("timed_out"))
++
++
++def _view_is_cacheable(wanted_tier: str, actual_tier: str | None, meta: dict | None) -> bool:
++    """Decide whether a rendered view may be cached under the requested tier.
++
++    A view that fell short of the requested tier only gets cached when the
++    shortfall is settled (served from cache, or every provider answered
++    cleanly). Caching a degraded view after a transient upstream failure would
++    pin the lower tier for the whole TTL even though the raw entry gets
++    upgraded on the next request.
++    """
++    if tier_rank(actual_tier) >= tier_rank(wanted_tier):
++        return True
++    meta = meta or {}
++    return meta.get("outcome") == "hit" or _miss_is_definitive(meta)
++
++
+ def _get_raw_lyrics(
+     artist: str,
+     song: str,
+@@ -261,7 +309,11 @@
+     if cached and negative_cache.get(upgrade_marker):
+         return cached[0], cached[1], raw_key, {"outcome": "hit"}
+ 
+-    if negative_cache.get(raw_key):
++    neg_write_scope, neg_read_scopes = _negative_scopes(timestamps, word_level, syllabus, pass_param)
++    if _negative_hit(raw_key, neg_read_scopes):
++        if cached:
++            # The song exists at a lower tier; the miss only covers this tier.
++            return cached[0], cached[1], raw_key, {"outcome": "hit"}
+         return None, None, raw_key, {"outcome": "not_found"}
+ 
+     with singleflight.run(raw_key, timeout=70) as leader:
+@@ -271,7 +323,7 @@
+             cached = load_raw(raw_key)
+             if cached:
+                 return cached[0], cached[1], raw_key, {"outcome": "hit"}
+-            if negative_cache.get(raw_key):
++            if _negative_hit(raw_key, neg_read_scopes):
+                 return None, None, raw_key, {"outcome": "not_found"}
+             return None, None, raw_key, {"outcome": "incomplete"}
+ 
+@@ -280,7 +332,7 @@
+         cached = load_raw(raw_key)
+         if cached and tier_rank(cached[1]) >= tier_rank(wanted):
+             return cached[0], cached[1], raw_key, {"outcome": "hit"}
+-        if not cached and negative_cache.get(raw_key):
++        if not cached and _negative_hit(raw_key, neg_read_scopes):
+             return None, None, raw_key, {"outcome": "not_found"}
+ 
+         meta: dict = {}
+@@ -317,12 +369,12 @@
+                     save_raw(raw_key, result, detected)
+                 except Exception as exc:
+                     logger.warning("Raw cache save failed for %r - %r: %s", artist, song, exc)
+-            if tier_rank(detected) < tier_rank(wanted):
++            if tier_rank(detected) < tier_rank(wanted) and _miss_is_definitive(meta):
+                 negative_cache.set(upgrade_marker, "tier_unavailable")
+             return result, detected, raw_key, meta
+ 
+-        if meta.get("outcome") == "not_found":
+-            negative_cache.set(raw_key, "not_found")
++        if meta.get("outcome") == "not_found" and not lower_tier_fallback:
++            negative_cache.set(_negative_key(raw_key, neg_write_scope), "not_found")
+         elif meta.get("outcome") == "error":
+             logger.warning(
+                 "All providers errored for %r - %r (attempts=%s, errors=%s)",
+@@ -334,8 +386,10 @@
+ 
+         if lower_tier_fallback:
+             # Remember that this tier could not be upgraded so the next request
+-            # for it serves the lower tier without another upstream call.
+-            negative_cache.set(upgrade_marker, "tier_unavailable")
++            # for it serves the lower tier without another upstream call. Only
++            # a definitive miss is remembered; transient failures retry.
++            if _miss_is_definitive(meta):
++                negative_cache.set(upgrade_marker, "tier_unavailable")
+             return lower_tier_fallback[0], lower_tier_fallback[1], raw_key, meta
+         return None, None, raw_key, meta
+ 
+@@ -904,8 +958,9 @@
+         if result.get("status") == "success":
+             try:
+                 body = _serialize_json(result)
+-                save_view(view_key, result, body)
+-                logger.info(f"Result cached for {artist} - {song}")
++                if _view_is_cacheable(requested_tier(timestamps, word_level, syllabus), _raw_tier, _raw_meta):
++                    save_view(view_key, result, body)
++                    logger.info(f"Result cached for {artist} - {song}")
+                 return _cached_response(body, cache_label="MISS")
+             except Exception as e:
+                 logger.warning(f"Cache save failed: {str(e)}")
+@@ -1013,10 +1068,11 @@
+             payload["rom"] = romanized
+ 
+         body = _serialize_json(payload)
+-        try:
+-            save_view(view_key, payload, body)
+-        except Exception as exc:
+-            logger.warning("v2 view cache save failed: %s", exc)
++        if _view_is_cacheable(tier, actual, raw_meta):
++            try:
++                save_view(view_key, payload, body)
++            except Exception as exc:
++                logger.warning("v2 view cache save failed: %s", exc)
+         return _cached_response(body, cache_label="MISS")
+ 
+     @app.route("/v2/capabilities", methods=["GET"])

@@ -8,7 +8,7 @@ Lyrica employs a 3-tier caching system designed to minimize external provider qu
 
 ```mermaid
 graph TD
-    Query[Incoming Request] --> Key["Canonical Key (v6)"]
+    Query[Incoming Request] --> Key["Canonical Key (v7)"]
     Key --> View{"View Cache<br/>pre-serialized body"}
     View -- Hit (~0.2 ms) --> Return[Return Response]
     View -- Miss --> Raw{"Raw Lyrics Cache<br/>richest tier"}
@@ -33,7 +33,7 @@ graph TD
 
 ---
 
-## Cache Key Formulation (`CACHE_VERSION = "v6"`)
+## Cache Key Formulation (`CACHE_VERSION = "v7"`)
 
 Lyrica uses **two keys** instead of one flag-heavy key:
 
