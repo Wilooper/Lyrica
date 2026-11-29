@@ -659,3 +659,175 @@ def test_punctuation_only_titles_do_not_collide():
     assert normalize_identity("Artist", "!!!")[1] != normalize_identity("Artist", "???")[1]
     assert normalize_identity("Artist", "(Live)")[1] != ""
     assert make_lyrics_cache_key("Artist", "!!!") != make_lyrics_cache_key("Artist", "???")
+
+
+# ── Duration verification (was dead code: nothing passed expected_duration_ms) ──
+
+def _without_timing(result):
+    plain = {k: v for k, v in result.items() if k not in ("timed_lyrics",)}
+    plain["hasTimestamps"] = False
+    return plain
+
+
+def test_duration_mismatch_rejects_timed_result_but_only_discounts_plain():
+    timed = _line_result()  # reports duration=30s
+    verdict = verify_result("Test Artist", "Test Song", timed, expected_duration_ms=200_000)
+    assert verdict["accepted"] is False
+    assert "duration" in verdict["reason"]
+
+    plain = _without_timing(timed)
+    baseline = verify_result("Test Artist", "Test Song", plain)
+    discounted = verify_result("Test Artist", "Test Song", plain, expected_duration_ms=200_000)
+    assert discounted["accepted"] is True  # same lyrics, different cut: still usable
+    assert discounted["confidence"] < baseline["confidence"]
+
+    matching = verify_result("Test Artist", "Test Song", timed, expected_duration_ms=31_000)
+    assert matching["accepted"] is True
+    assert matching["duration_score"] == 1.0
+
+
+def test_requested_duration_bounds_timestamps_when_result_has_no_duration():
+    def make(last_ms):
+        result = _line_result()
+        result.pop("duration")
+        result["timed_lyrics"] = [
+            {"text": f"line {i}", "start_time": i * 20_000, "end_time": i * 20_000 + 5000}
+            for i in range(last_ms // 20_000 + 1)
+        ]
+        return result
+
+    # LRC runs to 280s but the requested recording is 200s long: wrong cut.
+    assert verify_result("Test Artist", "Test Song", make(280_000), expected_duration_ms=200_000)["accepted"] is False
+    assert verify_result("Test Artist", "Test Song", make(280_000), expected_duration_ms=290_000)["accepted"] is True
+
+
+def test_parse_duration_ms():
+    from src.core.normalizer import parse_duration_ms
+
+    assert parse_duration_ms(None) is None
+    assert parse_duration_ms("") is None
+    assert parse_duration_ms("215") == 215_000
+    assert parse_duration_ms("215.4") == 215_400
+    assert parse_duration_ms("215000") == 215_000
+    for bad in ("abc", "-5", "2", "99999999", "nan", "inf"):
+        with pytest.raises(ValueError):
+            parse_duration_ms(bad)
+
+
+def test_duration_is_part_of_the_cache_identity_only_when_supplied():
+    base = make_lyrics_cache_key("A", "S")
+    assert make_lyrics_cache_key("A", "S", duration_ms=None) == base  # old keys stay valid
+    short = make_lyrics_cache_key("A", "S", duration_ms=200_000)
+    assert short != base
+    assert make_lyrics_cache_key("A", "S", duration_ms=201_000) == short  # same 5s bucket
+    assert make_lyrics_cache_key("A", "S", duration_ms=260_000) != short
+    from src.cache import make_view_cache_key
+
+    assert make_view_cache_key("A", "S", duration_ms=200_000) != make_view_cache_key("A", "S")
+
+
+def test_v2_duration_param_verifies_and_rejects_wrong_recording(client, registry):
+    artist, song = "DurArtist", "DurSong"
+    registry["fake"] = _FakeFetcher(_line_result(artist, song))  # 30s recording
+
+    wrong = client.get(f"/v2/lyrics?artist={artist}&song={song}&duration=240")
+    assert wrong.status_code == 404
+    assert wrong.get_json()["err"] == "no_match"
+
+    right = client.get(f"/v2/lyrics?artist={artist}&song={song}&duration=30")
+    assert right.status_code == 200
+    assert right.get_json()["tier"] == "line"
+
+    assert client.get(f"/v2/lyrics?artist={artist}&song={song}&duration=banana").status_code == 400
+
+
+def test_v1_duration_param_verifies_and_rejects_wrong_recording(client, registry):
+    artist, song = "DurArtistV1", "DurSongV1"
+    registry["fake"] = _FakeFetcher(_line_result(artist, song))
+    base = f"/lyrics/?artist={artist}&song={song}&timestamps=true&sequence=fake"
+
+    wrong = client.get(base + "&duration=240")
+    assert wrong.get_json()["status"] == "error"
+
+    right = client.get(base + "&duration=30")
+    assert right.get_json()["status"] == "success"
+
+    bad = client.get(base + "&duration=banana")
+    assert bad.status_code == 400
+
+
+def test_controller_hands_duration_only_to_fetchers_that_accept_it(registry):
+    from src.fetch_controller import fetch_lyrics_controller
+
+    class _DurationAware:
+        def __init__(self, result):
+            self.result = result
+            self.seen = "unset"
+
+        async def fetch(self, artist, song, timestamps=False, duration_ms=None):
+            self.seen = duration_ms
+            return self.result
+
+    aware = _DurationAware(_line_result("Artist", "Song"))
+    plain_kwargs = _FakeFetcher(_line_result("Artist", "Song"))
+    registry["aware"] = aware
+    registry["fake"] = plain_kwargs
+
+    asyncio.run(fetch_lyrics_controller("Artist", "Song", timestamps=True, sequence="aware", expected_duration_ms=30_000))
+    assert aware.seen == 30_000
+    asyncio.run(fetch_lyrics_controller("Artist", "Song", timestamps=True, sequence="aware"))
+    assert aware.seen is None
+    # A fetcher that only has **kwargs is not handed a surprise argument.
+    asyncio.run(fetch_lyrics_controller("Artist", "Song", timestamps=True, sequence="fake", expected_duration_ms=30_000))
+    assert plain_kwargs.calls == 1
+
+
+def _lrclib_record(duration, name="Song", artist="Test"):
+    return {
+        "artistName": artist,
+        "trackName": name,
+        "albumName": "Album",
+        "duration": duration,
+        "syncedLyrics": "[00:01.00]Hello world\n[00:05.00]Second line",
+        "plainLyrics": "Hello world\nSecond line",
+        "instrumental": False,
+    }
+
+
+def test_lrclib_asks_for_the_requested_duration_then_falls_back():
+    from unittest.mock import AsyncMock, MagicMock
+
+    fetcher = LRCLIBFetcher()
+    calls = []
+
+    async def fake_get(client, params):
+        calls.append(dict(params))
+        return None if "duration" in params else _lrclib_record(240)
+
+    fetcher._get = fake_get
+    fetcher._search = AsyncMock(return_value=[])
+    result = asyncio.run(fetcher._fetch_with_client(MagicMock(), "Test", "Song", True, duration_ms=240_000))
+    assert result is not None
+    assert calls[0].get("duration") == 240
+    assert "duration" not in calls[1]  # same lookup without the duration hint
+
+
+def test_lrclib_prefers_the_candidate_closest_to_the_requested_duration():
+    from unittest.mock import MagicMock
+
+    fetcher = LRCLIBFetcher()
+
+    async def fake_get(client, params):
+        return _lrclib_record(300)  # default pick is the wrong (extended) cut
+
+    async def fake_search(client, artist, song):
+        return [_lrclib_record(300), _lrclib_record(241), _lrclib_record(180)]
+
+    fetcher._get = fake_get
+    fetcher._search = fake_search
+    result = asyncio.run(fetcher._fetch_with_client(MagicMock(), "Test", "Song", True, duration_ms=240_000))
+    assert result["duration"] == 241
+
+    # Without a requested duration nothing changes: the first lookup wins.
+    result = asyncio.run(fetcher._fetch_with_client(MagicMock(), "Test", "Song", True))
+    assert result["duration"] == 300

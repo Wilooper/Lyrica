@@ -26,6 +26,7 @@ from src.cache import (
 )
 from src.core import providers
 from src.core.negative_cache import negative_cache
+from src.core.normalizer import parse_duration_ms
 from src.core.singleflight import singleflight
 from src.core.tiers import (
     TIERS,
@@ -286,6 +287,7 @@ def _get_raw_lyrics(
     fast_timeout: int,
     word_level: bool,
     syllabus: bool,
+    expected_duration_ms: int | None = None,
 ):
     """Resolve the richest-tier raw entry with negative caching + singleflight.
 
@@ -294,7 +296,7 @@ def _get_raw_lyrics(
     from an error. Raises ``TimeoutError`` / ``Exception`` so the route can map
     them to 504/500 exactly as before.
     """
-    raw_key = make_lyrics_cache_key(artist, song, sequence, pass_param)
+    raw_key = make_lyrics_cache_key(artist, song, sequence, pass_param, duration_ms=expected_duration_ms)
     wanted = requested_tier(timestamps, word_level, syllabus)
 
     cached = load_raw(raw_key)
@@ -348,6 +350,7 @@ def _get_raw_lyrics(
                 word_level=word_level,
                 syllabus=syllabus,
                 meta=meta,
+                expected_duration_ms=expected_duration_ms,
             ),
             timeout=60,
         )
@@ -684,6 +687,19 @@ def register_routes(app):
         do_romanize  = request.args.get("romanize",  str(cfg.default_romanize  if cfg else False)).lower() == "true"
         word_level   = request.args.get("word",      str(cfg.default_word      if cfg else False)).lower() == "true"
         syllabus     = request.args.get("syllabus",  "false").lower() == "true"
+        try:
+            expected_duration_ms = parse_duration_ms(request.args.get("duration"))
+        except ValueError as exc:
+            return (
+                jsonify({
+                    "status": "error",
+                    "error": {
+                        "message": f"Invalid duration: {exc}",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                }),
+                400,
+            )
         target_language = _sanitize_text(
             request.args.get("language", cfg.default_language if cfg else "en"), 40
         ).lower() or "en"
@@ -744,6 +760,7 @@ def register_routes(app):
             word_level=word_level,
             syllabus=syllabus,
             pass_param=pass_param,
+            duration_ms=expected_duration_ms,
         )
         cached_view = load_view(view_key)
         if cached_view:
@@ -764,6 +781,7 @@ def register_routes(app):
                 fast_timeout=_fast_timeout,
                 word_level=word_level,
                 syllabus=syllabus,
+                expected_duration_ms=expected_duration_ms,
             )
         except TimeoutError:
             logger.error(f"Timeout fetching lyrics for {artist} - {song}")
@@ -993,6 +1011,10 @@ def register_routes(app):
         timestamps = tier != "plain"
         word_level = tier in ("word", "syllable")
         syllabus = tier == "syllable"
+        try:
+            expected_duration_ms = parse_duration_ms(request.args.get("duration"))
+        except ValueError:
+            return jsonify({"err": "bad_duration"}), 400
 
         view_key = make_view_cache_key(
             artist,
@@ -1005,6 +1027,7 @@ def register_routes(app):
             language=target_language,
             word_level=word_level,
             syllabus=syllabus,
+            duration_ms=expected_duration_ms,
             extra={
                 "v2": 1,
                 "tier": tier,
@@ -1027,6 +1050,7 @@ def register_routes(app):
                 fast_timeout=20,
                 word_level=word_level,
                 syllabus=syllabus,
+                expected_duration_ms=expected_duration_ms,
             )
         except TimeoutError:
             return jsonify({"err": "timeout"}), 504
@@ -1037,6 +1061,9 @@ def register_routes(app):
         if raw_result is None:
             if raw_meta.get("outcome") == "not_found":
                 return jsonify({"err": "not_found"}), 404
+            if raw_meta.get("outcome") == "rejected":
+                # Providers answered, but only with a different song or recording.
+                return jsonify({"err": "no_match"}), 404
             return jsonify({"err": "upstream_unavailable"}), 503
 
         actual = detect_tier(raw_result)

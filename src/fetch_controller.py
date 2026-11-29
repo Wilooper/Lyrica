@@ -79,6 +79,23 @@ def _meta_init(meta: dict | None) -> dict:
 	return meta
 
 
+# Fetchers opt in to the requested duration by naming a ``duration_ms`` parameter.
+# A bare ``**kwargs`` does not count, so existing fetchers never get a surprise.
+_DURATION_AWARE: dict[type, bool] = {}
+
+
+def _fetcher_takes_duration(fetcher) -> bool:
+	cls = type(fetcher)
+	aware = _DURATION_AWARE.get(cls)
+	if aware is None:
+		try:
+			aware = "duration_ms" in inspect.signature(fetcher.fetch).parameters
+		except (TypeError, ValueError):
+			aware = False
+		_DURATION_AWARE[cls] = aware
+	return aware
+
+
 async def _try_fetcher(
 	source_name: str,
 	artist: str,
@@ -87,6 +104,7 @@ async def _try_fetcher(
 	word_level: bool = False,
 	syllabus: bool = False,
 	meta: dict | None = None,
+	expected_duration_ms: int | None = None,
 ):
 	fetcher = ALL_FETCHERS.get(source_name)
 	if not fetcher:
@@ -106,10 +124,15 @@ async def _try_fetcher(
 	started = time.perf_counter()
 	try:
 		async with providers.slot(source_name):
+			extra = {}
+			if expected_duration_ms and _fetcher_takes_duration(fetcher):
+				extra["duration_ms"] = expected_duration_ms
 			if source_name in ("lrcmux", "apple_music"):
-				outcome = fetcher.fetch(artist, song, timestamps=timestamps, word_level=word_level, syllabus=syllabus)
+				outcome = fetcher.fetch(
+					artist, song, timestamps=timestamps, word_level=word_level, syllabus=syllabus, **extra
+				)
 			else:
-				outcome = fetcher.fetch(artist, song, timestamps=timestamps)
+				outcome = fetcher.fetch(artist, song, timestamps=timestamps, **extra)
 			result = await outcome if inspect.isawaitable(outcome) else outcome
 	except asyncio.CancelledError:
 		# Fast-mode fan-out cancels the losing tasks. Do not let that leave a
@@ -135,7 +158,7 @@ async def _try_fetcher(
 			meta["not_found"].append(source_name)
 		return None
 
-	verdict = verify_result(artist, song, result)
+	verdict = verify_result(artist, song, result, expected_duration_ms=expected_duration_ms)
 	if not verdict.get("accepted"):
 		providers.record_rejected(source_name, str(verdict.get("reason", "invalid")))
 		logger.warning(
@@ -276,6 +299,7 @@ async def _try_phase(
 	fast_mode: bool,
 	fast_timeout: int,
 	meta: dict | None = None,
+	expected_duration_ms: int | None = None,
 ) -> dict | None:
 	"""Try sources within a phase. Returns first matching result or best fallback."""
 	sources = phase["sources"]
@@ -298,7 +322,9 @@ async def _try_phase(
 		loop = asyncio.get_running_loop()
 		deadline = loop.time() + fast_timeout
 		tasks = [
-			asyncio.create_task(_try_fetcher(name, artist, song, timestamps, wl, syl, meta))
+			asyncio.create_task(
+				_try_fetcher(name, artist, song, timestamps, wl, syl, meta, expected_duration_ms=expected_duration_ms)
+			)
 			for name in eligible
 		]
 		best_fallback = None
@@ -339,7 +365,9 @@ async def _try_phase(
 	# Sequential
 	best_fallback = None
 	for source_name in sources:
-		result = await _try_fetcher(source_name, artist, song, timestamps, wl, syl, meta)
+		result = await _try_fetcher(
+			source_name, artist, song, timestamps, wl, syl, meta, expected_duration_ms=expected_duration_ms
+		)
 		if result and accept(result):
 			return result
 		elif result and best_fallback is None:
@@ -359,6 +387,7 @@ async def fetch_lyrics_controller(
 	word_level: bool = False,
 	syllabus: bool = False,
 	meta: dict | None = None,
+	expected_duration_ms: int | None = None,
 ) -> dict:
 	meta = _meta_init(meta)
 	try:
@@ -400,7 +429,8 @@ async def fetch_lyrics_controller(
 	overall_fallback = None
 	for phase in phases:
 		result = await _try_phase(
-			phase, artist, song, timestamps, fast_mode, fast_timeout, meta
+			phase, artist, song, timestamps, fast_mode, fast_timeout, meta,
+			expected_duration_ms=expected_duration_ms,
 		)
 		if result and phase["accept"](result):
 			meta["tier"] = detect_tier(result)

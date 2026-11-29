@@ -21,6 +21,7 @@ aggressive and is the right tool for fuzzy matching and search queries.
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 
@@ -170,3 +171,33 @@ def duration_bucket(duration_ms: int | float | None) -> str:
     if seconds <= 0:
         return ""
     return str(int(seconds // 5))
+
+
+_MIN_DURATION_MS = 5_000
+_MAX_DURATION_MS = 7_200_000  # two hours
+
+
+def parse_duration_ms(value) -> int | None:
+    """Parse a client-supplied track length into milliseconds.
+
+    Values are seconds; anything above 10000 is read as milliseconds, the same
+    convention the verifier and :func:`duration_bucket` use. Blank input means
+    "not supplied" (``None``). Garbage or implausible lengths raise
+    :class:`ValueError` so the route can answer 400 instead of silently
+    skipping a verification the caller asked for.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+    except ValueError:
+        raise ValueError("duration must be a number") from None
+    if not math.isfinite(number):
+        raise ValueError("duration must be a finite number")
+    millis = int(round(number if number > 10000 else number * 1000))
+    if not _MIN_DURATION_MS <= millis <= _MAX_DURATION_MS:
+        raise ValueError("duration must be between 5 and 7200 seconds")
+    return millis

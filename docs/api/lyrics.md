@@ -20,6 +20,7 @@ GET /lyrics/
 | `sequence` | string | No | All | Comma-separated list of source IDs or names (e.g. `2,7,1` or `lrclib,lrcmux,genius`) |
 | `pass` | boolean | No | `false` | When `true`, strictly searches sources in `sequence` without falling back to others |
 | `fast` | boolean | No | `false` | Fast parallel mode: queries providers concurrently and returns first valid match |
+| `duration` | number | No | — | Known track length in seconds (ms if above 10000). Timed lyrics more than 10s off this length are rejected as a different recording |
 | `mood` | boolean | No | `false` | Analyzes lyrics sentiment, subjectivity, emotional tone, and word frequencies |
 | `metadata` | boolean | No | `false` | Enriches result with album art, release date, genre, and duration |
 | `translate` | boolean | No | `false` | Translates lyrics into target language via Groq LLM (requires `GROQ_API_KEY`) |

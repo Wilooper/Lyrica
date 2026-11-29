@@ -29,6 +29,10 @@ logger = get_logger("verifier")
 ACCEPT_CONFIDENCE = 0.85
 MIN_CONFIDENCE = 0.60
 
+# When the caller knows the track length but the provider does not report one,
+# the LRC itself must still fit inside that length.
+_RANGE_OVERFLOW_LIMIT = 0.10
+
 # Weights are starting values from the design and are easy to tune here.
 _W_TITLE = 0.35
 _W_ARTIST = 0.25
@@ -128,6 +132,22 @@ def _lrc_score(result: dict) -> tuple[float | None, str]:
     return max(0.0, 1.0 - (bad / max(1, len(starts)))), "timestamps out of order or range"
 
 
+def _range_overflow(result: dict, expected_ms: int) -> float:
+    """Fraction of timed lines that start after the requested track ended."""
+    starts = []
+    for line in _timed_lines(result):
+        if not isinstance(line, dict):
+            continue
+        try:
+            starts.append(int(float(line.get("start_time", line.get("start", line.get("time"))))))
+        except (TypeError, ValueError):
+            continue
+    if not starts:
+        return 0.0
+    limit = expected_ms + 10_000  # tolerate trailing silence / rounding
+    return sum(1 for value in starts if value > limit) / len(starts)
+
+
 def _duration_score(result: dict, expected_ms: int | None) -> tuple[float | None, str]:
     if not expected_ms:
         return None, "request duration unknown"
@@ -188,6 +208,16 @@ def verify_result(
     if lrc is not None:
         weighted.append((_W_LRC, lrc))
 
+    # A timed result for a recording of the wrong length has wrong timestamps no
+    # matter how well the title matches, so it is rejected outright. Plain lyrics
+    # for a different cut are still usable and only lose confidence.
+    duration_fail = ""
+    if expected_duration_ms and lrc is not None:
+        if duration is not None and duration == 0.0:
+            duration_fail = duration_reason
+        elif duration is None and _range_overflow(result, expected_duration_ms) > _RANGE_OVERFLOW_LIMIT:
+            duration_fail = "timestamps run past the requested duration"
+
     total_weight = sum(weight for weight, _ in weighted) or 1.0
     confidence = sum(weight * score for weight, score in weighted) / total_weight
     confidence = round(max(0.0, min(1.0, confidence)), 4)
@@ -201,8 +231,15 @@ def verify_result(
         reasons.append(lrc_reason)
     if duration is not None and duration < 1.0:
         reasons.append(duration_reason)
+    if duration_fail and duration_fail not in reasons:
+        reasons.append(duration_fail)
 
-    accepted = bool(match.get("valid")) and content > 0.0 and confidence >= MIN_CONFIDENCE
+    accepted = (
+        bool(match.get("valid"))
+        and content > 0.0
+        and confidence >= MIN_CONFIDENCE
+        and not duration_fail
+    )
 
     if accepted and confidence < ACCEPT_CONFIDENCE:
         logger.info(
@@ -222,6 +259,7 @@ def verify_result(
         "content_score": round(content, 3),
         "lrc_score": None if lrc is None else round(lrc, 3),
         "duration_score": None if duration is None else round(duration, 3),
+        "duration_mismatch": bool(duration_fail),
     }
 
 

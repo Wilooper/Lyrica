@@ -205,6 +205,7 @@ def make_lyrics_cache_key(
     song: str,
     sequence=None,
     pass_param: bool = False,
+    duration_ms: Optional[int] = None,
 ) -> str:
     """Canonical key for the raw (richest-tier) lyrics entry.
 
@@ -212,17 +213,24 @@ def make_lyrics_cache_key(
     booleans are deliberately excluded: they are views of the same song, not
     different songs.
     """
-    from src.core.normalizer import normalize_identity, normalize_sequence
+    from src.core.normalizer import duration_bucket, normalize_identity, normalize_sequence
 
     artist_norm, song_norm = normalize_identity(artist, song)
-    return _hash_payload({
+    payload = {
         "v": CACHE_VERSION,
         "kind": "raw",
         "artist": artist_norm,
         "song": song_norm,
         "sequence": normalize_sequence(sequence),
         "pass": bool(pass_param),
-    })
+    }
+    # A client that states the track length wants lyrics verified against it,
+    # so they must not share an entry with an unverified lookup. Requests
+    # without a duration keep their existing keys.
+    bucket = duration_bucket(duration_ms)
+    if bucket:
+        payload["dur"] = bucket
+    return _hash_payload(payload)
 
 
 def make_view_cache_key(
@@ -239,12 +247,13 @@ def make_view_cache_key(
     syllabus: bool = False,
     pass_param: bool = False,
     extra: Optional[dict] = None,
+    duration_ms: Optional[int] = None,
 ) -> str:
     """Key for a fully rendered response (enrichments included).
 
     ``fast`` is excluded because it changes latency, not content.
     """
-    from src.core.normalizer import normalize_identity, normalize_sequence
+    from src.core.normalizer import duration_bucket, normalize_identity, normalize_sequence
 
     artist_norm, song_norm = normalize_identity(artist, song)
     payload = {
@@ -263,6 +272,9 @@ def make_view_cache_key(
         "word_level": bool(word_level),
         "syllabus": bool(syllabus),
     }
+    bucket = duration_bucket(duration_ms)
+    if bucket:
+        payload["dur"] = bucket
     if extra:
         payload.update(extra)
     return _hash_payload(payload)
