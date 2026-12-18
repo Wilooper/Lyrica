@@ -29,9 +29,11 @@ cookies.txt
 *.credentials
 *.token
 
-# ── Cache directories ─────────────────────────────────────────────────────────
+# ── Cache & runtime data directories ──────────────────────────────────────────
 cache/
 cache_data/
+data/
+.pytest_cache/
 
 # ── Debug / generated reports ─────────────────────────────────────────────────
 lyrica_debug_report.html

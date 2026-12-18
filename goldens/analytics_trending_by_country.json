@@ -1,0 +1,23 @@
+{
+  "case": "analytics_trending_by_country",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "success",
+        "data": {
+          "countries": {},
+          "total_countries": 0,
+          "timestamp": "2026-12-14T10:32:09.139164+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

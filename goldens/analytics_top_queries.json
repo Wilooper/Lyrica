@@ -1,0 +1,25 @@
+{
+  "case": "analytics_top_queries",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "success",
+        "data": {
+          "scope": "global",
+          "time_window": "all_time",
+          "top_queries": [],
+          "total_unique": 0,
+          "timestamp": "2026-12-14T10:32:09.137570+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

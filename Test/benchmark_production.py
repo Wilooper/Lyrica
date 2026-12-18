@@ -31,7 +31,7 @@ os.environ["RATELIMIT_ENABLED"] = "false"
 # Production containers run at WARNING by default; benchmark the same way.
 os.environ.setdefault("LOG_LEVEL", "WARNING")
 
-from src.app import create_app  # noqa: E402
+from _asgi_compat import create_app  # noqa: E402
 from src.cache import load_from_cache, make_cache_key, save_to_cache  # noqa: E402
 from src.metadata_extractor import _metadata_cache_set  # noqa: E402
 

@@ -33,7 +33,7 @@ import html as _html
 import httpx
 from src.config import GENIUS_TOKEN
 from src.logger import get_logger
-from .base_fetcher import BaseFetcher, build_result, get_http_client
+from .base_fetcher import BaseFetcher, ProviderAuthError, ProviderHTTPError, build_result, get_http_client
 
 logger = get_logger("genius_fetcher")
 
@@ -96,22 +96,16 @@ def _browser_headers() -> dict:
 
 # Locate the START of each lyrics container (we then track depth to find end)
 _CONTAINER_OPEN_RE = re.compile(
-    r'<div[^>]*\bdata-lyrics-container="true"[^>]*>',
+    r'<div[^<>]*\bdata-lyrics-container="true"[^<>]*>',
     re.DOTALL | re.IGNORECASE,
 )
 
-# Elements that Genius marks as excluded from text selection (UI artifacts)
-_EXCLUDE_RE = re.compile(
-    r'<[^>]*\bdata-exclude-from-selection="true"[^>]*>.*?</[^>]+>',
-    re.DOTALL | re.IGNORECASE,
-)
-
-# General tag patterns
+# General tag patterns ([^<>]+ avoids quadratic backtracking on unclosed '<')
 _BR_RE = re.compile(r'<br\s*/?>', re.IGNORECASE)
-_TAG_RE = re.compile(r'<[^>]+>')
+_TAG_RE = re.compile(r'<[^<>]+>')
 
 # Strip contributor note and embed footer that Genius injects
-_CONTRIBUTOR_RE = re.compile(r"^\d+\s+Contributors?.*?Lyrics\n", re.DOTALL)
+_CONTRIBUTOR_RE = re.compile(r"^\d+\s+Contributors?[^\n]*Lyrics\n")
 _EMBED_RE = re.compile(r"\d*\s*Embed\s*$", re.IGNORECASE)
 
 # Section header tags like [Verse 1], [Chorus], etc. — preserve them
@@ -125,7 +119,7 @@ def _remove_excluded_elements(html_text: str) -> str:
     counters, translation dropdowns, and UI buttons from contaminating lyrics.
     """
     pattern = re.compile(
-        r'<([a-zA-Z0-9]+)[^>]*\bdata-exclude-from-selection=[\"\']true[\"\'][^>]*>',
+        r'<([a-zA-Z0-9]+)[^<>]*\bdata-exclude-from-selection=[\"\']true[\"\'][^<>]*>',
         re.IGNORECASE,
     )
     while True:
@@ -222,7 +216,11 @@ def _html_to_text(inner_html: str) -> str:
 def _clean(raw: str) -> str:
     """Remove Genius contributor notes, embed footers, and normalize spaces."""
     cleaned = _CONTRIBUTOR_RE.sub("", raw)
-    cleaned = _EMBED_RE.sub("", cleaned)
+    # Apply _EMBED_RE only to the tail to avoid quadratic backtracking on long lines
+    if len(cleaned) > 64:
+        cleaned = cleaned[:-64] + _EMBED_RE.sub("", cleaned[-64:])
+    else:
+        cleaned = _EMBED_RE.sub("", cleaned)
     # Normalize special unicode spaces (e.g. \u2005 4-per-em space, non-breaking space, zero-width space)
     cleaned = re.sub(r'[\u2000-\u200b\u202f\u205f\u3000\xa0\ufeff]', ' ', cleaned)
     cleaned = re.sub(r'[\u200c\u200d]', '', cleaned)
@@ -305,6 +303,7 @@ def _extract_preloaded_lyrics(html_text: str) -> str | None:
 
 class GeniusFetcher(BaseFetcher):
     source_name = "genius"
+    tiers = ('plain',)  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False):
         logger.info(f"Genius: searching '{artist} - {song}'")
@@ -450,44 +449,30 @@ class GeniusFetcher(BaseFetcher):
         self, client: httpx.AsyncClient, page_url: str, artist: str, song: str
     ) -> str | None:
         """Scrape lyrics from the Genius song page HTML."""
-        try:
-            page_resp = await client.get(
-                page_url,
-                headers=_browser_headers(),
-                timeout=_TIMEOUT,
-            )
-
-            if page_resp.status_code == 403:
-                logger.warning(
-                    f"Genius lyrics page returned 403 for '{artist} - {song}'. "
-                    "Cloudflare/bot-detection block. "
-                    "Consider setting up a residential proxy via PROXY_URL."
-                )
-                return None
-
-            if page_resp.status_code != 200:
-                logger.warning(f"Genius page returned {page_resp.status_code}")
-                return None
-
-            html_text = page_resp.text
-
-            # Primary: parse data-lyrics-container divs with depth tracking
-            lyrics = _parse_lyrics_page(html_text)
-            if lyrics:
-                return lyrics
-
-            # Fallback: try preloaded JSON state
-            lyrics = _extract_preloaded_lyrics(html_text)
-            if lyrics:
-                logger.info("Genius: extracted lyrics from preloaded state (fallback)")
-                return lyrics
-
-            logger.debug(f"Genius: no lyrics found in page HTML for '{artist} - {song}'")
+        page_resp = await self.http_get(
+            page_url,
+            headers=_browser_headers(),
+            timeout=_TIMEOUT,
+            allow_404=True,
+        )
+        if page_resp.status_code == 404:
             return None
 
-        except Exception as e:
-            logger.warning(f"Genius page scraping failed: {e}")
-            return None
+        html_text = page_resp.text
+
+        # Primary: parse data-lyrics-container divs with depth tracking
+        lyrics = _parse_lyrics_page(html_text)
+        if lyrics:
+            return lyrics
+
+        # Fallback: try preloaded JSON state
+        lyrics = _extract_preloaded_lyrics(html_text)
+        if lyrics:
+            logger.info("Genius: extracted lyrics from preloaded state (fallback)")
+            return lyrics
+
+        logger.debug(f"Genius: no lyrics found in page HTML for '{artist} - {song}'")
+        return None
 
     async def _try_songs_endpoint(
         self, client: httpx.AsyncClient, song_id: int, headers_api: dict
@@ -513,7 +498,6 @@ class GeniusFetcher(BaseFetcher):
             # sometimes includes a lyrics_placeholder or similar field
             description = data.get("description", {})
             if isinstance(description, dict):
-                plain = description.get("plain", "")
                 # Descriptions are NOT lyrics — skip
                 pass
 

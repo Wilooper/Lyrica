@@ -23,8 +23,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Run Static Parser
-        run: python scripts/parse_flask_routes.py
+      - name: Generate OpenAPI Schema
+        run: |
+          pip install -r requirements.txt
+          python scripts/dump_openapi.py
 
       - name: Commit openapi.json back to Repo
         uses: stefanzweifel/git-auto-commit-action@v5

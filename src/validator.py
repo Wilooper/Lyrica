@@ -96,11 +96,14 @@ def _has_non_latin(text: str) -> bool:
     return count > max(1, len(text) * 0.2)
 
 
+_MAX_STR_LEN = 512
+
+
 def normalize_string(text: str) -> str:
     """NFC-normalize, strip punctuation, collapse whitespace, lowercase."""
     if not text:
         return ""
-    text = unicodedata.normalize("NFC", text)
+    text = unicodedata.normalize("NFC", text[:_MAX_STR_LEN])
     text = re.sub(r"[^\w\s]", "", text, flags=re.UNICODE)
     text = re.sub(r"\s+", " ", text)
     return text.lower().strip()
@@ -114,9 +117,10 @@ def split_artists(artist_str: str) -> list:
     """
     if not artist_str:
         return []
-    s = re.sub(r'\s*(feat\.|ft\.|featuring|with|&|and)\s*', ', ', artist_str, flags=re.I)
+    bounded = artist_str[:_MAX_STR_LEN]
+    s = re.sub(r'\s*(?:feat\.|ft\.|featuring|with|&|and)\s*', ', ', bounded, flags=re.I)
     seen, result = set(), []
-    for part in re.split(r'\s*[,;/]\s*', s):
+    for part in re.split(r'[,;/]+', s):
         n = normalize_string(part)
         if n and n not in seen:
             seen.add(n)
@@ -324,39 +328,4 @@ def _ok(reason, artist, song, ret_artists, ret_song, script):
         "returned_artists": ret_artists,
         "returned_song":    ret_song,
         "script_mismatch":  script,
-    }
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Batch validator
-# ─────────────────────────────────────────────────────────────────────────────
-
-def validate_and_filter_results(
-    requested_artist: str,
-    requested_song: str,
-    attempts: list,
-    threshold: float = 0.75,
-) -> dict:
-    """
-    Validate a list of fetcher attempts.
-    Each attempt: { 'api': str, 'result': dict, 'success': bool }
-    Returns: { 'has_valid_match': bool, 'valid_results': list, 'all_failed': bool }
-    """
-    valid_results = []
-    for attempt in attempts:
-        if not isinstance(attempt, dict) or not attempt.get("success", True):
-            continue
-        result = attempt.get("result")
-        if not result:
-            continue
-        val = validate_lyrics_match(requested_artist, requested_song, result, threshold)
-        if val["valid"]:
-            valid_results.append({"api": attempt.get("api"), "result": result, "validation": val})
-        else:
-            logger.debug(f"  Rejected [{attempt.get('api')}]: {val['reason']}")
-
-    return {
-        "has_valid_match": len(valid_results) > 0,
-        "valid_results":   valid_results,
-        "all_failed":      len(valid_results) == 0,
     }

@@ -38,6 +38,55 @@ logger = get_logger("groq_processor")
 # ── Constants ────────────────────────────────────────────────────────────────
 _MAX_RETRIES = 2  # Max retries with different keys on failure
 
+# Fixed allowlist of supported target languages / scripts for translation & romanization.
+# Maps accepted codes and names (lowercase) to canonical identifiers.
+SUPPORTED_LANGUAGES: dict[str, str] = {
+    "en": "en", "english": "en",
+    "es": "es", "spanish": "es",
+    "fr": "fr", "french": "fr",
+    "de": "de", "german": "de",
+    "it": "it", "italian": "it",
+    "pt": "pt", "portuguese": "pt",
+    "ru": "ru", "russian": "ru",
+    "ja": "ja", "japanese": "ja", "romaji": "romaji",
+    "ko": "ko", "korean": "ko", "hangul": "hangul",
+    "zh": "zh", "zh-cn": "zh-cn", "zh-tw": "zh-tw", "chinese": "zh", "pinyin": "pinyin",
+    "hi": "hi", "hindi": "hi",
+    "ar": "ar", "arabic": "ar",
+    "bn": "bn", "bengali": "bn",
+    "pa": "pa", "punjabi": "pa",
+    "ta": "ta", "tamil": "ta",
+    "te": "te", "telugu": "te",
+    "mr": "mr", "marathi": "mr",
+    "ur": "ur", "urdu": "ur",
+    "tr": "tr", "turkish": "tr",
+    "vi": "vi", "vietnamese": "vi",
+    "th": "th", "thai": "th",
+    "id": "id", "indonesian": "id",
+    "ms": "ms", "malay": "ms",
+    "nl": "nl", "dutch": "nl",
+    "pl": "pl", "polish": "pl",
+    "sv": "sv", "swedish": "sv",
+    "no": "no", "norwegian": "no",
+    "da": "da", "danish": "da",
+    "fi": "fi", "finnish": "fi",
+    "el": "el", "greek": "el",
+    "he": "he", "hebrew": "he",
+    "uk": "uk", "ukrainian": "uk",
+    "cs": "cs", "czech": "cs",
+    "ro": "ro", "romanian": "ro",
+    "hu": "hu", "hungarian": "hu",
+    "fa": "fa", "persian": "fa",
+    "latin": "latin",
+}
+
+
+def normalize_language(lang: str | None) -> str | None:
+    """Return canonical language code if *lang* is in the allowlist, else None."""
+    if not lang:
+        return "en"
+    return SUPPORTED_LANGUAGES.get(str(lang).strip().lower())
+
 _TRANSLATE_SYSTEM_PROMPT = (
     "You are a professional song lyrics translator. Your task:\n"
     "1. Translate ONLY the song lyrics provided by the user.\n"
@@ -78,16 +127,16 @@ async def _call_groq(
     Returns the response text or None on failure.
     """
     try:
-        client = AsyncGroq(api_key=api_key)
-        response = await client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            temperature=0.3,
-            max_tokens=8192,
-        )
+        async with AsyncGroq(api_key=api_key) as client:
+            response = await client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                temperature=0.3,
+                max_tokens=8192,
+            )
 
         if response.choices and response.choices[0].message:
             return response.choices[0].message.content
@@ -272,6 +321,12 @@ async def process_lyrics(
 
     if not translate and not romanize:
         return result
+
+    canonical_lang = normalize_language(target_language)
+    if canonical_lang is None:
+        raise ValueError(f"Unsupported target language: {target_language!r}")
+    target_language = canonical_lang
+    result["metadata"]["target_language"] = target_language
 
     # Check if keys are available before making calls
     manager = get_key_manager()

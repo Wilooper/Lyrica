@@ -6,16 +6,38 @@ Fetches synced or plain lyrics from LRCLIB (https://lrclib.net).
 The hot path is a single ``/api/get`` request against the shared keep-alive
 connection pool. ``/api/search`` is only used as a fallback, and its results
 are scored so a wrong first hit is never selected blindly.
+
+Sync levels, richest first:
+  * word  — from ``lyricsfile`` (Lyricsfile YAML, ``lines[].words``) when the
+            record reports ``hasWordSync``; requested with ``word_level=True``.
+  * line  — from ``syncedLyrics`` (LRC timestamps).
+  * plain — ``plainLyrics`` (unsynced text).
 """
 
 from datetime import datetime, timezone
 
 import httpx
 
+try:  # Lyricsfile YAML needs pyyaml; degrade to line sync if unavailable.
+    import yaml as _yaml
+except ImportError:  # pragma: no cover - depends on the environment
+    _yaml = None
+
 from src.config import LRCLIB_API_URL
 from src.core.verifier import score_candidate
 from src.logger import get_logger
-from .base_fetcher import BaseFetcher, get_http_client, parse_lrc
+from .base_fetcher import (
+    BaseFetcher,
+    ProviderBadResponse,
+    ProviderConnectError,
+    ProviderError,
+    ProviderHTTPError,
+    ProviderRateLimited,
+    ProviderTimeout,
+    _parse_retry_after,
+    get_http_client,
+    parse_lrc,
+)
 
 logger = get_logger("lrclib_fetcher")
 
@@ -26,8 +48,59 @@ _MIN_CANDIDATE_SCORE = 0.45
 _DURATION_TOLERANCE_MS = 10_000
 
 
+def _parse_lyricsfile_words(lyricsfile: str) -> list[dict]:
+    """Parse a Lyricsfile YAML into timed line dicts carrying word timing.
+
+    Returns ``[]`` when pyyaml is unavailable or nothing usable is found, so
+    the caller falls back to line-level LRC.
+    """
+    if not lyricsfile or _yaml is None:
+        return []
+    try:
+        doc = _yaml.safe_load(lyricsfile)
+    except Exception as exc:
+        logger.warning("LRCLIB: lyricsfile YAML parse error: %s", exc)
+        return []
+    if not isinstance(doc, dict):
+        return []
+
+    out: list[dict] = []
+    for i, line in enumerate(doc.get("lines") or []):
+        if not isinstance(line, dict):
+            continue
+        start = line.get("start_ms")
+        if start is None:
+            continue
+        start = int(start)
+        end = int(line.get("end_ms")) if line.get("end_ms") is not None else start + 4000
+
+        words_in = line.get("words") or []
+        words: list[dict] = []
+        for j, w in enumerate(words_in):
+            if not isinstance(w, dict) or w.get("start_ms") is None:
+                continue
+            w_start = int(w["start_ms"])
+            if w.get("end_ms") is not None:
+                w_end = int(w["end_ms"])
+            else:
+                nxt = words_in[j + 1].get("start_ms") if j + 1 < len(words_in) and isinstance(words_in[j + 1], dict) else None
+                w_end = int(nxt) if nxt is not None else end
+            words.append({"text": str(w.get("text") or ""), "start": w_start, "end": w_end})
+
+        text = str(line.get("text") or "").strip() or "".join(w["text"] for w in words).strip()
+        if not text and not words:
+            continue
+        entry = {"text": text, "start_time": start, "end_time": end, "id": f"lrclib_{i}"}
+        if words:
+            entry["words"] = words
+        out.append(entry)
+    return out
+
+
 class LRCLIBFetcher(BaseFetcher):
     source_name = "lrclib"
+    tiers = ('word', 'line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
+    not_found_is_404 = True
 
     async def fetch(
         self,
@@ -36,15 +109,17 @@ class LRCLIBFetcher(BaseFetcher):
         timestamps: bool = True,
         proxy: str | None = None,
         duration_ms: int | None = None,
+        word_level: bool = False,
     ):
         """Fetch lyrics from LRCLIB.
 
         ``proxy`` is only used when explicitly supplied; the default path
         reuses the process-wide pooled client. ``duration_ms`` is the caller's
         known track length; it steers selection towards the matching recording
-        (the verifier still has the final say).
+        (the verifier still has the final say). ``word_level`` asks for
+        word-timed lyrics from the Lyricsfile when the record has them.
         """
-        logger.info("LRCLIB: fetching '%s – %s' (timestamps=%s)", artist, song, timestamps)
+        logger.info("LRCLIB: fetching '%s – %s' (timestamps=%s, word=%s)", artist, song, timestamps, word_level)
         if proxy:
             async with httpx.AsyncClient(
                 proxy=proxy,
@@ -52,11 +127,12 @@ class LRCLIBFetcher(BaseFetcher):
                 headers={"User-Agent": _UA},
                 follow_redirects=True,
             ) as client:
-                return await self._fetch_with_client(client, artist, song, timestamps, duration_ms=duration_ms)
-        return await self._fetch_with_client(get_http_client(), artist, song, timestamps, duration_ms=duration_ms)
+                return await self._fetch_with_client(client, artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
+        return await self._fetch_with_client(get_http_client(), artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
 
     async def _get(self, client: httpx.AsyncClient, params: dict) -> dict | None:
         """GET /api/get with one cheap retry for flaky keep-alive connections."""
+        last_err: ProviderError | None = None
         for attempt in range(2):
             try:
                 response = await client.get(LRCLIB_API_URL, params=params)
@@ -65,13 +141,24 @@ class LRCLIBFetcher(BaseFetcher):
                     return data if isinstance(data, dict) else None
                 if response.status_code in (400, 404):
                     return None
-                logger.warning("LRCLIB get returned %s", response.status_code)
-            except httpx.TimeoutException:
+                if response.status_code == 429:
+                    raise ProviderRateLimited(_parse_retry_after(response.headers.get("Retry-After")))
+                if response.status_code >= 500:
+                    last_err = ProviderHTTPError(response.status_code)
+                    continue
+                raise ProviderHTTPError(response.status_code)
+            except ProviderError:
+                raise
+            except httpx.TimeoutException as exc:
+                last_err = ProviderTimeout(str(exc))
                 logger.warning("LRCLIB get timed out (attempt %d)", attempt + 1)
-            except httpx.HTTPError as exc:
+            except httpx.TransportError as exc:
+                last_err = ProviderConnectError(str(exc))
                 logger.warning("LRCLIB get transport error: %s", exc)
-            except ValueError:
-                return None
+            except ValueError as exc:
+                raise ProviderBadResponse(f"LRCLIB invalid JSON: {exc}") from exc
+        if last_err is not None:
+            raise last_err
         return None
 
     async def _search(self, client: httpx.AsyncClient, artist: str, song: str) -> list:
@@ -80,14 +167,22 @@ class LRCLIBFetcher(BaseFetcher):
                 _LRCLIB_SEARCH,
                 params={"track_name": song, "artist_name": artist},
             )
-            if response.status_code != 200:
-                logger.warning("LRCLIB search returned %s", response.status_code)
+            if response.status_code in (400, 404):
                 return []
+            if response.status_code == 429:
+                raise ProviderRateLimited(_parse_retry_after(response.headers.get("Retry-After")))
+            if response.status_code >= 400:
+                raise ProviderHTTPError(response.status_code)
             results = response.json()
             return results if isinstance(results, list) else []
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("LRCLIB search failed: %s", exc)
-            return []
+        except ProviderError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ProviderTimeout(str(exc)) from exc
+        except httpx.TransportError as exc:
+            raise ProviderConnectError(str(exc)) from exc
+        except ValueError as exc:
+            raise ProviderBadResponse(f"LRCLIB search invalid JSON: {exc}") from exc
 
     @staticmethod
     def _delta_ms(record, expected_ms: int | None) -> int | None:
@@ -163,6 +258,7 @@ class LRCLIBFetcher(BaseFetcher):
         song: str,
         timestamps: bool,
         duration_ms: int | None = None,
+        word_level: bool = False,
     ) -> dict | None:
         try:
             # ── Fast path: exact metadata lookup (one request) ───────────────
@@ -191,7 +287,19 @@ class LRCLIBFetcher(BaseFetcher):
 
             synced = data.get("syncedLyrics")
             plain = data.get("plainLyrics")
-            timed = parse_lrc(synced, duration_ms) if timestamps and synced else []
+            lyricsfile = data.get("lyricsfile")
+
+            # ── Pick the richest sync level ─────────────────────────────────
+            timed: list = []
+            sync_level = None
+            if timestamps and word_level and data.get("hasWordSync") and lyricsfile:
+                timed = _parse_lyricsfile_words(lyricsfile)
+                if timed:
+                    sync_level = "word"
+            if not timed and timestamps and synced:
+                timed = parse_lrc(synced, duration_ms)
+                if timed:
+                    sync_level = "line"
 
             if timed:
                 # Keep the clean text alongside the timing data.
@@ -217,12 +325,80 @@ class LRCLIBFetcher(BaseFetcher):
                 "hasTimestamps": bool(timed),
                 "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             }
+            if data.get("id") is not None:
+                result["song_id"] = str(data["id"])
             if timed:
                 result["timed_lyrics"] = timed
+            if sync_level:
+                result["sync_level"] = sync_level
 
-            logger.info("LRCLIB: success (hasTimestamps=%s)", result["hasTimestamps"])
+            logger.info("LRCLIB: success (hasTimestamps=%s, sync_level=%s)", result["hasTimestamps"], sync_level)
             return result
 
+        except ProviderError:
+            raise
         except Exception as e:
             logger.error("LRCLIB error: %s", e)
             return None
+
+    async def fetch_by_id(
+        self,
+        track_id: str,
+        artist: str = "",
+        song: str = "",
+        timestamps: bool = False,
+        word_level: bool = False,
+        **kwargs,
+    ) -> dict | None:
+        if not track_id:
+            return None
+        base_url = LRCLIB_API_URL.rstrip("/")
+        resp = await self.http_get(f"{base_url}/{track_id}", allow_404=True)
+        if resp.status_code == 404:
+            return None
+        try:
+            data = resp.json()
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        duration_ms = int(float(data["duration"]) * 1000) if isinstance(data.get("duration"), (int, float)) else None
+        synced = data.get("syncedLyrics")
+        plain = data.get("plainLyrics")
+        lyricsfile = data.get("lyricsfile")
+        timed: list = []
+        sync_level = None
+        if timestamps and word_level and data.get("hasWordSync") and lyricsfile:
+            timed = _parse_lyricsfile_words(lyricsfile)
+            if timed:
+                sync_level = "word"
+        if not timed and timestamps and synced:
+            timed = parse_lrc(synced, duration_ms)
+            if timed:
+                sync_level = "line"
+        if timed:
+            lyrics = plain or "\n".join(entry["text"] for entry in timed)
+        elif plain:
+            lyrics = plain
+        elif synced:
+            parsed = parse_lrc(synced, duration_ms)
+            lyrics = "\n".join(entry["text"] for entry in parsed) if parsed else synced
+        else:
+            return None
+        res = {
+            "source": "lrclib",
+            "song_id": str(data.get("id") or track_id),
+            "artist": data.get("artistName") or artist,
+            "title": data.get("trackName") or song,
+            "album": data.get("albumName"),
+            "duration": data.get("duration"),
+            "instrumental": data.get("instrumental", False),
+            "lyrics": lyrics,
+            "hasTimestamps": bool(timed),
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        if timed:
+            res["timed_lyrics"] = timed
+        if sync_level:
+            res["sync_level"] = sync_level
+        return res

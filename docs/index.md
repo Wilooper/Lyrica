@@ -1,100 +1,87 @@
 # Lyrica Documentation
 
-<p align="center">
-  <strong>A high-performance lyrics aggregation API with word-level sync, AI translation, metadata enrichment, and multi-tier caching.</strong>
-</p>
+**A high-performance, multi-provider lyrics aggregation API with word- and syllable-level sync, AI translation, metadata enrichment, and multi-tier caching.**
 
 ---
 
 ## Welcome to Lyrica
 
-**Lyrica** is an open-source, production-grade Python/Flask REST API (**v2.0.0b1**, released as **v2-beta-rollout**) that aggregates song lyrics across multiple providers (LRCLIB, Lrcmux, Genius, NetEase, Megalobiz, plus token-gated Apple Music and Musixmatch). YouTube Music is temporarily disabled while its fetcher is rebuilt.
+**Lyrica** is an open-source **Python / FastAPI** REST API that fetches, verifies, and normalizes song lyrics from multiple providers (including LRCLIB, Lrcmux, Genius, Better Lyrics, Unison, NetEase, Megalobiz, and token-gated Apple Music and Musixmatch).
 
-It offers multi-level synchronization (line-level LRC, word-level karaoke sync, and syllable-level timing), Groq LLM-powered lyrics translation and romanization, audio metadata extraction, real-time Apple Music trending charts, and a multi-tier cache architecture with a release benchmark of **68,624 L1 lookups/second** and sub-millisecond cache hits.
+Whether you are:
+- **A beginner** building your first music player, karaoke app, or Discord bot, or
+- **A student** studying real-world backend architecture (async I/O, multi-tier caching, request coalescing, circuit breakers, and rate limiting),
+
+these docs will guide you from your very first API call to understanding every layer under the hood.
 
 ```mermaid
 graph LR
-    Client([Client App / Frontend]) --> Router[Flask REST Router]
-    Router --> Cache{L1 / L2 / L3 Cache}
-    Cache -- Hit (0.003ms) --> Client
-    Cache -- Miss --> Controller[Fetch Controller]
-    Controller --> S1[LRCLIB]
-    Controller --> S2[Lrcmux]
-    Controller --> S3[Genius]
-    Controller --> S4[Apple Music]
-    Controller --> S5[NetEase / Megalobiz]
+    Client([Client App / Browser]) --> ASGI[FastAPI ASGI App]
+    ASGI --> Guard[Rate Limiter & Security Headers]
+    Guard --> ViewCache{L1 / L2 / L3 View Cache}
+    ViewCache -- Hit --> Client
+    ViewCache -- Miss --> Sem[Concurrency Semaphore]
+    Sem --> SF[Singleflight + Negative Cache]
+    SF --> Controller[Fetch Controller]
+    Controller --> Providers[Lyrics Providers]
     Controller --> LLM[Groq LLM: Translate & Romanize]
-    Controller --> SaveCache[Save to Multi-Tier Cache]
-    SaveCache --> Client
+    Controller --> Save[Save Raw & View Cache]
+    Save --> Client
 ```
 
 ---
 
 ## Key Highlights
 
-- **Multi-Provider Aggregation**: Zero-config fallback across LRCLIB, Lrcmux, Genius, NetEase, and Megalobiz. Apple Music and Musixmatch load only when their tokens are configured; YouTube Music is temporarily disabled.
-- **Granular Synchronization**:
-    - **Line-level**: Standard LRC format timestamps.
-    - **Word-level**: Millisecond-accurate word timing for interactive karaoke applications (`&word=true`). Routed only to Lrcmux and Apple Music.
-    - **Syllable-level**: Sub-word syllable timing for high-fidelity vocal read-along (`&syllabus=true`). Apple Music first, then Lrcmux.
-- **Real-Time Translation**: Neural translation and Roman script transliteration via Groq LLM (`openai/gpt-oss-120b`).
-- **Blazing Performance**: L1 in-memory LRU cache + L2 Redis + L3 persistent disk cache. Sub-millisecond response on cache hits.
-- **Zero Required Setup**: Fully functional out of the box without mandatory third-party credentials.
-- **Production Hardened**: Multi-stage Docker image, Docker Compose with Redis sidecar, Gunicorn gevent concurrency (2,000+ connections per worker), read-only rootfs, and security headers.
+- **Beginner-Friendly & Interactive**: Built-in Swagger UI at `/docs` and ReDoc at `/redoc` let you test every endpoint directly in your browser.
+- **Zero Required Setup**: Works out of the box with free, tokenless providers (LRCLIB, Lrcmux, Better Lyrics, Unison, and more).
+- **4 Sync Tiers (`tier`)**:
+  - `plain` — Clean plain-text lyrics
+  - `line` — Line-by-line millisecond timestamps (standard LRC)
+  - `word` — Per-word karaoke timing
+  - `syllable` — Sub-word vocal syllable timing (when supported by the provider)
+- **Smart Caching & Coalescing**: L1 in-memory LRU, optional L2 Redis, and bounded L3 disk JSON cache with singleflight stampede protection.
+- **AI Translation & Romanization**: Real-time translation and script transliteration via Groq LLMs (`openai/gpt-oss-120b`) with a validated language allowlist.
+- **Production Hardened**: Async health/readiness probes, concurrency semaphore (`503` backpressure), trusted-proxy rate limiting, admin brute-force lockout, and security headers.
 
 ---
 
-## Documentation Navigation
+## Documentation Map
 
-| Section | Description |
-|---|---|
-| [**Getting Started**](getting-started/quickstart.md) | 5-minute quickstart guide, installation options, and first API requests |
-| [**API Reference**](api/overview.md) | Complete endpoint catalog, query parameters, schemas, and error responses |
-| [**Architecture**](architecture/overview.md) | Technical deep-dive into request lifecycles, caching tiers, and fallback logic |
-| [**Providers**](providers/overview.md) | Details on supported lyrics sources, rate limits, and configuration |
-| [**Configuration**](configuration/environment.md) | Guide to environment variables (`.env`) and user INI preferences (`.lyrica.config`) |
-| [**Deployment**](deployment/docker.md) | Production deployment across Docker, Render, Hugging Face, VPS, and cloud hosts |
-| [**Development**](development/testing.md) | Test suites, performance benchmarks, and contribution guidelines |
-| [**Troubleshooting**](troubleshooting/faq.md) | Diagnostics, common questions, cloud IP blocks, and solutions |
-| [**Release Notes**](release-notes/v2-beta-rollout.md) | v2-beta-rollout test results, performance matrices, and known limitations |
+| Section | Best For | Link |
+|---|---|---|
+| **Getting Started** | Beginners running Lyrica for the first time | [Quickstart Guide](getting-started/quickstart.md) |
+| **API Reference** | Calling endpoints, auth, and error handling | [API Overview](api/overview.md) |
+| **v2 Lean API** | Compact payloads, `tier`, `fields`, and `ETag` | [v2 API Guide](api/v2.md) |
+| **System Architecture** | Students studying concurrency, caching & resilience | [Architecture Overview](architecture/overview.md) |
+| **Caching Deep Dive** | Raw vs. View keys, promotion, sweeps, negative cache | [Multi-Tier Caching](architecture/caching.md) |
+| **Fallback & Verification** | Sync degradation, confidence scoring, breakers | [Fallback Hierarchy](architecture/fallback.md) |
+| **Providers** | Supported sources, sync tiers, and tokens | [Providers Matrix](providers/overview.md) |
+| **Configuration** | Environment variables and `.lyrica.config` | [Environment Variables](configuration/environment.md) |
+| **Deployment** | Docker, Compose with Redis, and cloud hosts | [Docker & Compose](deployment/docker.md) |
+| **Troubleshooting** | Common errors, rate limits, and diagnostics | [FAQ & Diagnostics](troubleshooting/faq.md) |
 
 ---
 
-## Quick Example
+## 30-Second Example
 
-Request synchronized word-level lyrics in a single HTTP request:
+Start the server and fetch word-synced lyrics in one request:
 
 ```bash
-curl -s "http://127.0.0.1:9999/lyrics/?artist=Coldplay&song=Yellow&timestamps=true&word=true"
+curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&tier=word"
 ```
 
-Word and syllable requests are automatically routed to Lrcmux and Apple Music only.
-
-Response snippet:
+Example lean v2 response:
 
 ```json
 {
-  "status": "success",
-  "data": {
-    "source": "lrcmux",
-    "artist": "Coldplay",
-    "title": "Yellow",
-    "sync_level": "word",
-    "hasTimestamps": true,
-    "timed_lyrics": [
-      {
-        "id": "lrc_0",
-        "text": "Look at the stars",
-        "start_time": 36189,
-        "end_time": 37719,
-        "words": [
-          { "word": "Look", "start": 36189, "end": 36520 },
-          { "word": "at", "start": 36520, "end": 36800 },
-          { "word": "the", "start": 36800, "end": 37050 },
-          { "word": "stars", "start": 37050, "end": 37719 }
-        ]
-      }
-    ]
-  }
+  "v": 2,
+  "src": "lrcmux",
+  "tier": "word",
+  "artist": "Coldplay",
+  "title": "Yellow",
+  "lines": [
+    [36189, "Look at the stars", [[36189, "Look"], [36520, "at"], [36800, "the"], [37050, "stars"]]]
+  ]
 }
 ```

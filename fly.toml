@@ -1,0 +1,22 @@
+# UNTESTED TEMPLATE — Fly.io
+app = "lyrica"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "7860"
+  LYRICA_DATA_DIR = "/data"
+  LYRICA_PROFILE = "balanced"
+  TRUST_PROXY = "1"
+
+[http_service]
+  internal_port = 7860
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+
+[[mounts]]
+  source = "lyrica_data"
+  destination = "/data"

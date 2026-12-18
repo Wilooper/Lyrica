@@ -2,6 +2,7 @@ from typing import List, Dict, Optional, Tuple
 from datetime import datetime, timedelta
 from collections import defaultdict, deque
 import json
+import os
 import threading
 import logging
 from enum import Enum
@@ -112,8 +113,10 @@ class TrendingAnalyticsEngine:
         # they are rebuilt from the (bounded) deque instead of growing forever.
         self._max_unique_queries = 20000
         
-        # Apple Music API Base URL (new domain)
-        self.apple_music_base_url = "https://rss.marketingtools.apple.com/api/v2"
+        # Apple Music API Base URL (new domain; overridable for tests/stubs)
+        self.apple_music_base_url = os.getenv(
+            "APPLE_MUSIC_RSS_URL", "https://rss.marketingtools.apple.com/api/v2"
+        )
         
         logger.info("Trending Analytics Engine initialized with Apple Music API")
     
@@ -195,28 +198,6 @@ class TrendingAnalyticsEngine:
                     logger.info(f"Returning expired cache for {country.value.upper()}")
                     return self.trending_cache[country.value][0]
             return []
-    
-    def get_trending_by_countries(self, countries: List[Country], 
-                                  limit: int = 50) -> Dict[str, List[TrendingSong]]:
-        """
-        Get trending songs across multiple countries.
-        
-        Args:
-            countries: List of Country enums
-            limit: Number of songs per country
-        
-        Returns:
-            Dictionary mapping country codes to trending songs
-        """
-        results = {}
-        for country in countries:
-            try:
-                results[country.value.upper()] = self.fetch_trending_songs(country, limit)
-            except Exception as e:
-                logger.error(f"Failed to fetch trending for {country.value.upper()}: {str(e)}")
-                results[country.value.upper()] = []
-        
-        return results
     
     def record_user_query(self, user_id: str, query: str, country: str) -> None:
         """

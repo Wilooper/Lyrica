@@ -1,0 +1,33 @@
+{
+  "case": "lyrics_v2_line",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "src": "lrclib",
+        "tier": "line",
+        "artist": "Coldplay",
+        "title": "Yellow",
+        "dur": 267000,
+        "lines": [
+          [
+            33370,
+            "Look at the stars"
+          ],
+          [
+            36160,
+            "Look how they shine for you"
+          ]
+        ]
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

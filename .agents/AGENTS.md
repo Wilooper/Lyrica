@@ -2,166 +2,101 @@
 
 ## Project Overview
 
-Lyrica is a high-performance **Python/Flask REST API** (v1.5.0) that aggregates song lyrics from multiple sources (Genius, LRCLIB, YouTube Music, NetEase, Megalobiz, Musixmatch, Lrcmux, Apple Music) with optional mood analysis, metadata enrichment, trending analytics, word-level and syllable-level sync, multi-tier Redis/memory/disk caching, and real-time lyrics translation/romanization via Groq LLM (`openai/gpt-oss-120b`).
+Lyrica is a high-performance **Python / FastAPI REST API** (`2.0.0b1`, single source of truth in `src/__init__.py`) that aggregates song lyrics from multiple providers (LRCLIB, Unison, Lrcmux, Lrc.red, Genius, YouTube Music, NetEase, Megalobiz, Kugou, Melon, Better Lyrics, QQ Music, Kuwo, PetitLyrics, VIBE, Genie, lyrics.ovh, plus token-gated Musixmatch and Apple Music) with multi-tier caching, SWRR load balancing + health state machine, confidence verification, and real-time Groq LLM translation/romanization.
 
 ## Tech Stack
 
-- **Framework**: Flask 3.0+ (with async view support, threaded concurrency, and Vercel/Render/HF deployment compatibility)
-- **HTTP Client**: `httpx` (async) with connection pooling (`max_connections=200`) — never `requests`
-- **Serialization**: `orjson` (with stdlib `json` fallback)
-- **HTML Parsing**: Fast regex and standard HTML decoding — never heavy `bs4` in runtime paths
-- **Server**: Gunicorn (`gevent` / `gthread` for production), multi-threaded Flask dev server (local)
+- **Framework**: FastAPI + Uvicorn (`src/asgi.py`, `src/api/*`)
+- **HTTP Client**: `httpx` (async, one pooled `AsyncClient` per event loop in `src/sources/base_fetcher.py`) — never `requests` in `src/`
+- **Serialization**: `orjson` with stdlib `json` fallback
+- **HTML / TTML Parsing**: Linear `html.parser.HTMLParser` (`src/core/ttml.py`), `selectolax` (Melon), `lxml` (Apple Music) — never `bs4`
 - **Python**: 3.11+
-- **Config**: `.env` for secrets, `.lyrica.config` (INI format) for user preferences
-- **Cache**: Multi-tier caching (`L1 Memory LRU` → `L2 Redis` → `L3 Disk JSON`)
+- **Config**: `.env` for secrets/infrastructure, `.lyrica.config` (INI) for user & `[providers]` preferences
+- **Cache**: Multi-tier caching (`L1 Memory LRU` → `L3 Disk JSON` → `L2 Redis`), `CACHE_VERSION = "v8"`, identity-only raw keys, render-only view keys
 
 ## Architecture
 
 ```
 lyrica/
-├── run.py                  # Entry point (app instance & multi-threaded local runner)
-├── pyproject.toml          # Python project & Vercel entrypoint config ([tool.vercel] entrypoint = "run:app")
-├── vercel.json             # Vercel serverless routing configuration
-├── gunicorn.config.py      # Production Gunicorn configuration (gevent / gthread concurrency)
+├── run.py                  # Uvicorn ASGI runner
+├── pyproject.toml          # Project metadata, pytest, ruff
+├── Dockerfile              # Multi-stage Python 3.11-slim image
+├── docker-compose.yml      # App + optional Redis stack
 ├── src/
-│   ├── __init__.py         # Package version (currently 1.5.0)
-│   ├── app.py              # Flask app factory (create_app) + top-level app instance for Vercel
-│   ├── router.py           # All route handlers
-│   ├── config.py           # Environment variable loading (REDIS_URL, GROQ_MODEL, tokens)
-│   ├── user_config.py      # .lyrica.config INI file parser
-│   ├── cache.py            # Multi-tier caching system (L1 Memory LRU, L2 Redis, L3 Disk)
-│   ├── fetch_controller.py # Orchestrates fetcher sequence & multi-sync-level fallback
-│   ├── logger.py           # Centralized logging
-│   ├── proxy_manager.py    # Thread-safe round-robin proxy pool singleton
-│   ├── groq_key_manager.py # Groq API multi-key round-robin & cooldowns
-│   ├── groq_processor.py   # LLM translation/transliteration logic via openai/gpt-oss-120b
-│   ├── translation_cache.py# Multi-tier caching for translation responses
-│   ├── sources/            # Lyrics source fetchers
-│   │   ├── base_fetcher.py # Base class + shared httpx client with connection pooling
-│   │   ├── lrclib_fetcher.py
-│   │   ├── genius_fetcher.py  # Fast regex/HTML parser without bs4
-│   │   ├── youtube_fetcher.py  # 3-layer: ytmusicapi → transcript-api → yt-dlp
-│   │   ├── netease_fetcher.py
-│   │   ├── megalobiz_fetcher.py
-│   │   ├── musixmatch_fetcher.py
-│   │   ├── lrcmux_fetcher.py   # Musixmatch via api.lrcmux.dev; line & word-level sync
-│   │   └── apple_music_fetcher.py # Apple Music AMP API; line, word-level & syllable-level sync
-│   ├── sentiment_analyzer.py
-│   ├── metadata_extractor.py # Non-blocking async metadata aggregation (httpx + asyncio.gather)
-│   └── trending_analytics.py # Apple Music RSS trending engine (httpx)
-├── guide/
-│   ├── SETUP_GUIDE.md        # Installation & setup guide
-│   ├── USER_GUIDE.md         # Comprehensive API reference guide
-│   ├── WORD_SYNC_GUIDE.md    # Word-level sync documentation (schema + implementation examples)
-│   ├── TRANSLATION_GUIDE.md  # Detailed guide on translation configuration
-│   └── DEPLOYMENT_GUIDE.md   # Deployment guide across Vercel, Docker, VPS, Render, HF, Railway, etc.
-├── Test/
-│   ├── test_production_upgrades.py      # Automated verification suite for cache, async, trending, routes
-│   └── lrcmux/
-│       ├── run_test_and_log.py          # Integration test (line + word level)
-│       └── test_fetcher_integration.py  # Unit-style fetcher assertions
+│   ├── __init__.py         # Single source of truth for __version__
+│   ├── asgi.py             # FastAPI app factory (create_app) + middleware
+│   ├── api/                # FastAPI routers (lyrics, meta, misc, catalog, admin, home, deps, docs)
+│   ├── core/
+│   │   ├── normalizer.py   # Canonical identity & dynamic default sequence
+│   │   ├── tiers.py        # Sync tiers (plain < line < word < syllable) & derive_view()
+│   │   ├── ttml.py         # Linear O(n) TTML parser (HTMLParser, 512 KiB cap)
+│   │   ├── verifier.py     # Confidence scoring & DURATION_TOLERANCE_MS
+│   │   ├── singleflight.py # Stampede coalescing
+│   │   ├── negative_cache.py
+│   │   ├── providers.py    # Quota, health state machine, bulkhead, SWRR load balancer
+│   │   ├── provider_store.py # Redis (lyrica:prov:*, lyrica:lb:*) & disk persistence
+│   │   └── proxy_policy.py
+│   ├── sources/            # Fetchers inheriting BaseFetcher (http_get/http_post, ProviderError)
+│   ├── cache.py            # Multi-tier cache with Redis CAS & periodic disk sweeps
+│   ├── fetch_controller.py # Phase orchestration, SWRR ranking, hedged fast mode
+│   ├── lyrics_core.py      # Raw lookup, read-time filters, background tier upgrade
+│   ├── groq_key_manager.py # Groq API key rotation & cooldowns
+│   ├── groq_processor.py   # Groq LLM translation/romanization with SUPPORTED_LANGUAGES allowlist
+│   ├── translation_cache.py
+│   ├── metadata_extractor.py
+│   ├── trending_analytics.py
+│   ├── user_config.py      # .lyrica.config INI parser
+│   └── validator.py
 ├── scripts/
-│   └── parse_flask_routes.py # OpenAPI 3.0 route parser script
-├── .env.example
-├── .lyrica.config.example
-├── README.md
-├── openapi.json
-└── requirements.txt
+│   ├── dump_openapi.py     # Exports create_app().openapi() to openapi.json
+│   ├── verify_docs.py      # Validates markdown links, images, and code fences
+│   └── check_dead_code.py  # Runs vulture with vulture_whitelist.py
+├── Test/                   # Pytest unit & integration suite
+└── tests/                  # Grafana k6 load & security test suite
 ```
 
-## Source Registry
+## Source Registry (`_SOURCE_BY_ID`)
 
-| ID | Name | Fetcher file | Notes |
-|----|------|-------------|-------|
-| 1 | genius | `genius_fetcher.py` | Requires `GENIUS_TOKEN` (fast regex parser, no bs4) |
-| 2 | lrclib | `lrclib_fetcher.py` | Free, very reliable |
-| 3 | youtube | `youtube_fetcher.py` | 3-layer fallback |
-| 4 | netease | `netease_fetcher.py` | Via syncedlyrics |
-| 5 | megalobiz | `megalobiz_fetcher.py` | Via syncedlyrics |
-| 6 | musixmatch | `musixmatch_fetcher.py` | Via syncedlyrics, requires `MUSIXMATCH_TOKEN` |
-| 7 | lrcmux | `lrcmux_fetcher.py` | Musixmatch via api.lrcmux.dev, no token needed |
-| 8 | apple_music | `apple_music_fetcher.py` | Apple Music AMP API, requires `APPLE_MUSIC_DEVELOPER_TOKEN` |
+| ID | Name | Tiers | Notes |
+|----|------|-------|-------|
+| 1 | `genius` | P | Optional `GENIUS_TOKEN` |
+| 2 | `lrclib` | WLP | Free, `not_found_is_404=True` |
+| 4 | `netease` | LP | Via `syncedlyrics` |
+| 5 | `megalobiz` | LP | Via `syncedlyrics` |
+| 6 | `musixmatch` | LP | Token-gated (`MUSIXMATCH_TOKEN`) |
+| 7 | `lrcmux` | WLP | Free (`api.lrcmux.dev`) |
+| 8 | `apple_music` | SWL | Token-gated (`APPLE_MUSIC_DEVELOPER_TOKEN`) |
+| 9 | `kugou` | WLP | Chinese KRC word sync |
+| 10 | `melon` | P | Korean (`utanet_fetcher.py`, requires `selectolax`) |
+| 11 | `better_lyrics` | WLP | Community TTML |
+| 12 | `lrc_red` | WLP | Word/line/plain |
+| 14 | `ytmusic` | LP | YouTube Music youtubei JSON API |
+| 15 | `qqmusic` | LP | Chinese |
+| 16 | `kuwo` | LP | Chinese |
+| 17 | `petitlyrics` | P | Japanese |
+| 18 | `vibe` | LP | Korean |
+| 19 | `lyricsovh` | P | Plain |
+| 20 | `genie` | P | Korean |
+| 21 | `unison` | WLP | Community TTML |
 
-**Default fallback order**: `lrclib → lrcmux → genius → youtube → netease → megalobiz → musixmatch → apple_music`
+## Key Query Parameters (`/v2/lyrics`, aliases `/lyrics`, `/lyrics/`)
 
-## Key Query Parameters (`/lyrics/`)
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `artist` | string | required | Artist name |
-| `song` | string | required | Song title |
-| `timestamps` | bool | false | Return line-level synced lyrics |
-| `word` | bool | false | Return word-level synced lyrics (lrcmux or apple_music; requires `timestamps=true`) |
-| `sequence` | string | all sources | Comma-separated source IDs or names (e.g. `2,7` or `lrclib,lrcmux`) |
-| `fast` | bool | false | Parallel fetch mode |
-| `mood` | bool | false | Sentiment analysis |
-| `metadata` | bool | false | Cover art, genre, etc. |
-| `translate` | bool | false | Translate lyrics via Groq LLM |
-| `romanize` | bool | false | Romanize/transliterate via Groq LLM |
-| `language` | string | en | Target language for translate/romanize |
-| `pass` | bool | false | Only query sources in `sequence`, no fallback |
-| `syllabus` | bool | false | Request syllable-level sync (Apple Music only; requires `timestamps=true` and `APPLE_MUSIC_DEVELOPER_TOKEN`) |
-
-## Environment Variables
-
-| Variable | Purpose |
-|----------|---------|
-| `ADMIN_KEY` | Protects admin endpoints |
-| `GENIUS_TOKEN` | Genius API auth |
-| `MUSIXMATCH_TOKEN` | Musixmatch API auth |
-| `APPLE_MUSIC_DEVELOPER_TOKEN` | Apple Music Developer JWT token (also accepts `DEVELOPER_TOKEN` alias) |
-| `APPLE_MUSIC_USER_TOKEN` | Apple Music user token (also accepts `MUSIC_USER_TOKEN` alias) |
-| `APPLE_STOREFRONT` | Apple Music storefront country code (default: `us`) |
-| `APPLE_LYRICS_LANGUAGE` | Preferred lyrics language code (default: `en`) |
-| `APPLE_LYRICS_SCRIPT` | Preferred lyrics script code (default: `latin`) |
-| `GROQ_API_KEY` | Groq LLM key(s), comma-separated for load balancing |
-| `GROQ_MODEL` | Override Groq model (default: `openai/gpt-oss-120b`) |
-| `REDIS_URL` | Redis connection URL for L2 distributed cache and shared rate limiting |
-| `PROXY_URL` | **Global proxy** for ALL fetchers; loaded into proxy pool at startup; comma-separated list supported |
-| `YT_PROXY_URL` | YouTube-only proxy (handled inside `youtube_fetcher.py`) |
-| `YT_COOKIES_PATH` | Absolute path to cookies.txt — takes priority over project root scan |
-| `YT_HEADERS_PATH` | Absolute path to headers_auth.json — takes priority over project root scan |
-| `LRCMUX_API_URL` | Override lrcmux base URL (default: `https://api.lrcmux.dev`) |
-| `LRCLIB_API_URL` | Override lrclib base URL |
-| `RATE_LIMIT_STORAGE_URI` | Rate limiter backend (defaults to `REDIS_URL` or `memory://`) |
-| `LOG_LEVEL` | Logging level (default: `INFO`) |
-| `CACHE_TTL` | Cache TTL in seconds (default: `86400`) |
-| `CACHE_DIR` | Cache directory (default: `cache_data`) |
+- `artist` (required), `song` (required)
+- `tier`: `plain`, `line` (default), `word`, `syllable`
+- `allow_lower`: `true` (default) | `false`
+- `lite`: `true` | `false`
+- `fields`: comma-separated subset of `VALID_LEAN_FIELDS`
+- `sequence`: comma-separated source names or pinned IDs (read-time preference)
+- `duration`: expected track length in seconds/ms (read-time tolerance check)
+- `fast`: `true` | `false` (hedged requests)
+- `translate`, `romanize`, `lang` / `language` (validated against `SUPPORTED_LANGUAGES`)
+- `config`: `true` | `false` (inherit defaults from `.lyrica.config`)
 
 ## Coding Rules
 
-### 1. Async Pattern & No Blocking Calls
-- All HTTP calls MUST use `httpx.AsyncClient` or shared connection pool
-- Use the `run_async()` helper in `router.py` to bridge sync Flask routes with async code
-- Never use `requests` or `bs4` anywhere in the codebase
-
-### 2. Multi-Tier Caching System
-- Tier 1: In-Memory LRU (microsecond response for hot items)
-- Tier 2: Redis (`REDIS_URL`) with TTL and namespace isolation (`lyrica:lyrics:*`, `lyrica:trans:*`)
-- Tier 3: Disk JSON (`cache_data/`) fallback
-- Cache keys are SHA-256 hashes of JSON payload containing all relevant parameters (`CACHE_VERSION = "v5"`)
-
-### 3. Response Shape
-- All API responses follow: `{"status": "success"|"error", "data": {...}}` or `{"status": "error", "error": {"message": "...", "timestamp": "..."}}`
-- Use `build_result()` from `base_fetcher.py` for fetcher results — extra kwargs go into the result dict via `**extra`
-- Include ISO timestamps in all error responses
-
-### 4. Config Hierarchy
-- Query parameters ALWAYS override `.lyrica.config` values
-- `.lyrica.config` values override hardcoded defaults
-- Environment variables are for secrets and infrastructure config
-- `PROXY_URL` env var seeds the proxy pool at `create_app()` time
-
-### 5. Multi-Sync-Level Fallback Pattern
-The `fetch_controller.py` implements a sync-level fallback hierarchy when `pass_param=False`:
-1. **Syllable phase** (`&syllabus=true`): Tries `apple_music` with `syllabus=True, word_level=True`
-2. **Word phase** (`&word=true`): Tries `lrcmux` + `apple_music` with `word_level=True`
-3. **Line phase** (`&timestamps=true`): Tries all sources with line-level timing
-4. **Plain phase** (`timestamps=false`): Tries all sources except `apple_music`
-
-### 6. Security
-- Never commit `.env`, `cookies.txt`, `headers_auth.json`, or any API keys/tokens
-- Never log or return API keys, tokens, or proxy credentials in API responses
-- Admin endpoints require `ADMIN_KEY` via query param or `X-ADMIN-KEY` header
-- Groq API keys are hash-masked in debug logs
-- `PROXY_URL` is truncated to first 20 chars in startup log (`{url[:20]}***`)
+1. **Async-native request path**: Use `httpx` via `get_http_client()` / `BaseFetcher.http_get` / `http_post` (one pooled `AsyncClient` per event loop). Never use `requests` or `bs4` in `src/`.
+2. **Typed provider errors**: Fetchers return `None` only for a clean "song not found"; transport/HTTP failures raise `ProviderError` subclasses (`ProviderTimeout`, `ProviderConnectError`, `ProviderHTTPError`, `ProviderRateLimited`, `ProviderAuthError`, `ProviderBadResponse`).
+3. **No new load-balancing system**: Extend `src/core/providers.py` (and `src/core/provider_store.py` for persistence).
+4. **Fail open on storage**: Redis/disk failures must never fail a request; log and fall back to local state.
+5. **Security**: Never accept `?key=` in URLs; admin auth via `Authorization: Bearer` or `X-ADMIN-KEY` with brute-force lockout; redact credentials in logs via `providers.redact()`.
+6. **Testing**: Run `python -m pytest Test/ -q` and `python scripts/verify_docs.py`.

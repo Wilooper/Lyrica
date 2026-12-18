@@ -1,0 +1,18 @@
+{
+  "case": "lyrics_not_found",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 503,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "err": "upstream_unavailable"
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

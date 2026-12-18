@@ -13,13 +13,14 @@ Strategy:
 
 import asyncio
 from src.logger import get_logger
-from .base_fetcher import BaseFetcher, build_result, parse_lrc
+from .base_fetcher import BaseFetcher, ProviderError, ProviderTimeout, build_result, parse_lrc
 
 logger = get_logger("megalobiz_fetcher")
 
 
 class MegalobizFetcher(BaseFetcher):
     source_name = "megalobiz"
+    tiers = ('line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False):
         query = f"{song} {artist}"
@@ -41,15 +42,13 @@ class MegalobizFetcher(BaseFetcher):
                 timeout=15.0,
             )
 
-        except asyncio.TimeoutError:
-            logger.warning(f"Megalobiz timeout for '{query}'")
-            return None
+        except asyncio.TimeoutError as exc:
+            raise ProviderTimeout(f"Megalobiz timeout for '{query}'") from exc
         except ImportError:
             logger.error("syncedlyrics not installed — Megalobiz unavailable")
             return None
         except Exception as e:
-            logger.error(f"Megalobiz error: {e}")
-            return None
+            raise ProviderError(f"Megalobiz error: {e}") from e
 
         if not lrc_text:
             logger.info(f"Megalobiz: no result for '{query}'")

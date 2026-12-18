@@ -15,7 +15,6 @@ Usage:
 
 from __future__ import annotations
 
-import hashlib
 import os
 import threading
 from time import time

@@ -27,6 +27,7 @@ from src.cache import (
     _json_dumps,
     _json_loads,
     _scan_redis_keys,
+    maybe_sweep_disk_dir,
 )
 from src.logger import get_logger
 
@@ -35,6 +36,8 @@ logger = get_logger("translation_cache")
 # Translation cache directory for disk tier
 _TRANSLATION_CACHE_DIR = os.path.join(CACHE_DIR, "translations")
 os.makedirs(_TRANSLATION_CACHE_DIR, exist_ok=True)
+_TRANS_DISK_MAX_FILES = max(100, int(os.getenv("LYRICA_TRANS_DISK_MAX_FILES", "2000")))
+_TRANS_DISK_MAX_BYTES = max(1024 * 1024, int(os.getenv("LYRICA_TRANS_DISK_MAX_BYTES", str(64 * 1024 * 1024))))
 
 _CACHE_VERSION = "t_v2"
 _REDIS_KEY_PREFIX = "lyrica:trans:"
@@ -195,6 +198,11 @@ def save_translation_cache(key: str, result: dict):
             "expiry": time() + CACHE_TTL,
             "result": result,
         }))
+        maybe_sweep_disk_dir(
+            _TRANSLATION_CACHE_DIR,
+            max_files=_TRANS_DISK_MAX_FILES,
+            max_bytes=_TRANS_DISK_MAX_BYTES,
+        )
         logger.debug(f"Translation saved to disk: {key[:12]}...")
     except Exception as e:
         logger.warning(f"Translation disk cache save failed: {e}")

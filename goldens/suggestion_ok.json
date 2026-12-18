@@ -1,0 +1,31 @@
+{
+  "case": "suggestion_ok",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "success",
+        "query": "Yellow",
+        "limit": 5,
+        "total": 2,
+        "results": [
+          {
+            "title": "Yellow",
+            "artist": "Coldplay"
+          },
+          {
+            "title": "Fix You",
+            "artist": "Coldplay"
+          }
+        ]
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

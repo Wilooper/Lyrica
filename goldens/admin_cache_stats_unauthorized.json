@@ -1,0 +1,18 @@
+{
+  "case": "admin_cache_stats_unauthorized",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 403,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "error": "unauthorized"
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

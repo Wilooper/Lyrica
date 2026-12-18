@@ -16,6 +16,9 @@ TIER_SYLLABLE = "syllable"
 
 TIERS = (TIER_PLAIN, TIER_LINE, TIER_WORD, TIER_SYLLABLE)
 _RANK = {name: index for index, name in enumerate(TIERS)}
+VALID_LEAN_FIELDS = frozenset(
+    {"v", "src", "tier", "artist", "title", "dur", "text", "lines", "tr", "rom", "tr_text", "rom_text"}
+)
 
 
 def tier_rank(tier: str | None) -> int:

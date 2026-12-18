@@ -1,0 +1,22 @@
+{
+  "case": "unknown_route",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 404,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "error",
+        "error": {
+          "message": "Endpoint not found",
+          "timestamp": "2026-12-14T16:46:06.698022+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

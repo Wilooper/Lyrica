@@ -1,0 +1,24 @@
+{
+  "case": "analytics_trending_intersection",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "success",
+        "data": {
+          "country": "US",
+          "matches": [],
+          "total_matches": 0,
+          "timestamp": "2026-12-14T10:32:09.142500+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

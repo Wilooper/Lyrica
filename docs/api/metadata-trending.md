@@ -1,6 +1,6 @@
 # Metadata, Trending & Discovery APIs
 
-Lyrica includes dedicated endpoints for audio metadata extraction, autocomplete suggestions, Apple Music trending charts, search query analytics, and JioSaavn audio streaming.
+Lyrica includes dedicated endpoints for audio metadata extraction, autocomplete suggestions, Apple Music trending charts, search query analytics, and Metadata & Trending audio streaming.
 
 ---
 
@@ -140,7 +140,7 @@ Identifies songs that appear simultaneously in both trending charts and user sea
 
 ---
 
-## 5. JioSaavn Audio Search & Stream (`GET /api/jiosaavn/*`)
+## 5. Metadata & Trending Audio Search & Stream (`GET /api/jiosaavn/*`)
 
 Integrated streaming endpoints for playable audio streams:
 

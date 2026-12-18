@@ -18,7 +18,7 @@ from src.cache import make_cache_key, save_to_cache, load_from_cache, cache_stat
 from src.translation_cache import make_translation_cache_key, save_translation_cache, load_translation_cache, translation_cache_stats
 from src.metadata_extractor import get_song_metadata_async, format_metadata
 from src.trending_analytics import TrendingAnalyticsEngine, Country
-from src.app import app
+from _asgi_compat import app  # noqa: E402
 
 
 def test_groq_model():

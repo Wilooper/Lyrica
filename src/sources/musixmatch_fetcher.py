@@ -20,13 +20,14 @@ Strategy:
 import asyncio
 import os
 from src.logger import get_logger
-from .base_fetcher import BaseFetcher, build_result, parse_lrc
+from .base_fetcher import BaseFetcher, ProviderError, ProviderTimeout, build_result, parse_lrc
 
 logger = get_logger("musixmatch_fetcher")
 
 
 class MusixmatchFetcher(BaseFetcher):
     source_name = "musixmatch"
+    tiers = ('line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
     def __init__(self):
         # Read token at instantiation time — can be empty string or None
@@ -72,15 +73,13 @@ class MusixmatchFetcher(BaseFetcher):
                 timeout=15.0,
             )
 
-        except asyncio.TimeoutError:
-            logger.warning(f"Musixmatch timeout for '{query}'")
-            return None
+        except asyncio.TimeoutError as exc:
+            raise ProviderTimeout(f"Musixmatch timeout for '{query}'") from exc
         except ImportError:
             logger.error("syncedlyrics not installed — Musixmatch unavailable")
             return None
         except Exception as e:
-            logger.error(f"Musixmatch error: {e}")
-            return None
+            raise ProviderError(f"Musixmatch error: {e}") from e
 
         if not lrc_text:
             logger.info(f"Musixmatch: no result for '{query}'")

@@ -1,0 +1,37 @@
+[
+  {"name": "home", "_group": "A", "path": "/", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "capabilities_v2", "_group": "A", "path": "/v2/capabilities"},
+  {"name": "health_liveness", "_group": "A", "path": "/health", "ignore": ["timestamp", "*.timestamp", "uptime_seconds"]},
+  {"name": "health_ready", "_group": "A", "path": "/health/ready", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "health_v2", "_group": "A", "path": "/v2/health", "ignore": ["timestamp", "*.timestamp", "providers.*.tokens", "providers.*.p50_ms", "providers.*.p95_ms", "cache.memory_l1_items", "cache.disk_l3_files", "cache.cache_files", "cache.redis_l2.*", "cache.negative.*"]},
+
+  {"name": "lyrics_v2_missing", "_group": "A", "path": "/v2/lyrics", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "lyrics_v2_bad_tier", "_group": "A", "path": "/v2/lyrics", "params": {"artist": "a", "song": "b", "tier": "nope"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "method_not_allowed", "_group": "A", "method": "DELETE", "path": "/lyrics/", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "unknown_route", "_group": "A", "path": "/does-not-exist", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "metadata_missing", "_group": "A", "path": "/metadata/", "ignore": ["timestamp", "*.timestamp"]},
+
+  {"name": "cache_stats_unauthorized", "_group": "A", "path": "/cache/stats", "ignore": ["memory_l1_items", "disk_l3_files", "cache_files", "cache_dir", "redis_l2.*", "negative.*"]},
+  {"name": "cache_stats_admin", "_group": "A", "path": "/cache/stats", "headers": {"X-ADMIN-KEY": "test-admin-key"}, "ignore": ["memory_l1_items", "disk_l3_files", "cache_files", "cache_dir", "redis_l2.*", "negative.*"]},
+  {"name": "admin_cache_stats_unauthorized", "_group": "A", "path": "/admin/cache/stats"},
+  {"name": "proxy_list_admin", "_group": "A", "path": "/v2/proxy/list", "headers": {"X-ADMIN-KEY": "test-admin-key"}},
+  {"name": "config_status", "_group": "A", "path": "/config/status", "ignore": ["timestamp", "*.timestamp"]},
+
+  {"name": "rate_limit_sequence", "_group": "ratelimit", "path": "/v2/capabilities", "repeat": 18,
+   "ignore": ["timestamp", "*.timestamp", "error.message"],
+   "compare_headers": ["x-ratelimit-limit", "x-ratelimit-remaining"]},
+
+  {"name": "lyrics_ok", "_group": "B", "path": "/v2/lyrics", "params": {"artist": "Coldplay", "song": "Yellow"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "lyrics_non_ascii", "_group": "B", "path": "/v2/lyrics", "params": {"artist": "아이유", "song": "좋은 날"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "lyrics_not_found", "_group": "B", "path": "/v2/lyrics", "params": {"artist": "zzzz", "song": "no-such-song"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "lyrics_v2_line", "_group": "B", "path": "/v2/lyrics", "params": {"artist": "Coldplay", "song": "Yellow", "tier": "line"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "lyrics_v2_word", "_group": "B", "path": "/v2/lyrics", "params": {"artist": "Coldplay", "song": "Yellow", "tier": "word"}, "ignore": ["timestamp", "*.timestamp"]},
+
+  {"name": "suggestion_ok", "_group": "C", "path": "/suggestion", "params": {"q": "Yellow", "limit": 5}},
+  {"name": "trending_ok", "_group": "C", "path": "/trending/", "params": {"country": "US", "limit": 3}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "trending_bad_country", "_group": "C", "path": "/trending/", "params": {"country": "ZZ"}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "analytics_top_queries", "_group": "C", "path": "/analytics/top-queries/", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "analytics_trending_by_country", "_group": "C", "path": "/analytics/trending-by-country/", "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "analytics_trending_vs_queries", "_group": "C", "path": "/analytics/trending-vs-queries/", "params": {"country": "US", "limit": 3}, "ignore": ["timestamp", "*.timestamp"]},
+  {"name": "analytics_trending_intersection", "_group": "C", "path": "/analytics/trending-intersection/", "params": {"country": "US", "limit": 3}, "ignore": ["timestamp", "*.timestamp"]}
+]

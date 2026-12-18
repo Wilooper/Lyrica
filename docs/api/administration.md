@@ -1,18 +1,17 @@
 # Administrative & System APIs
 
-This guide details health monitoring, cache management, dynamic proxy pool administration, and runtime configuration reload endpoints.
+This guide covers health probes, cache inspection/clearing, proxy pool management, and runtime configuration endpoints.
 
 ---
 
-## 1. Healthcheck (`GET /health`)
+## 1. Health & Readiness Probes
 
-Probes service health. Used by Docker, Kubernetes, Render, and uptime monitors.
+### Liveness (`GET /health`)
+An `async` endpoint with zero network I/O and zero threadpool dependency, so liveness probes stay fast even under heavy lookup traffic.
 
 ```http
 GET /health
 ```
-
-### Response
 
 ```json
 {
@@ -20,24 +19,21 @@ GET /health
   "version": "2.0.0b1",
   "service": "Lyrica",
   "mode": "production",
-  "uptime_seconds": 120.4
+  "uptime_seconds": 120.4,
+  "timestamp": "2026-12-15T14:00:00+00:00"
 }
 ```
 
-`GET /health` performs no network I/O and is safe for aggressive liveness probes.
-
 ### Readiness (`GET /health/ready`)
-
-Checks optional dependencies (currently Redis) and reports their state in the
-body. Redis is an optional cache tier, so the endpoint still returns `200` when
-it is unavailable.
+Asynchronously checks optional Redis connectivity. Because Redis is optional, `/health/ready` still returns `200` when Redis is unavailable.
 
 ```json
 {
   "status": "ready",
   "version": "2.0.0b1",
   "service": "Lyrica",
-  "redis": "connected"
+  "redis": "connected",
+  "timestamp": "2026-12-15T14:00:00+00:00"
 }
 ```
 
@@ -46,145 +42,39 @@ it is unavailable.
 ## 2. Cache Management
 
 ### Public Cache Statistics (`GET /cache/stats`)
-Returns high-level statistics about the multi-tier cache:
+Returns L1 memory counts, L2 Redis status, L3 disk file count, and negative-cache stats. Filesystem paths (`cache_dir`) are redacted.
 
-```http
-GET /cache/stats
-```
-
-```json
-{
-  "status": "success",
-  "backend": "memory+redis+disk",
-  "memory_l1_items": 420,
-  "redis_l2": {
-    "connected": true,
-    "keys": 128
-  },
-  "disk_l3_files": 128,
-  "cache_files": 128,
-  "ttl_seconds": 604800,
-  "version": "v5"
-}
-```
-
-`cache_dir` is intentionally omitted from this public response; it is only
-included in the admin-authenticated `/admin/cache/stats` response.
-
-### Invalidate Cache (`POST /cache/clear` or `POST /admin/cache/clear`)
-Purges all cache tiers (L1 memory, L2 Redis keys, L3 disk files), plus the
-in-process translation and metadata caches. Both routes are **POST-only**.
-
-Requires `ADMIN_KEY` authentication via header or query string:
+### Clear All Caches (`POST /cache/clear`)
+**Admin-only.** Purges L1 memory, L2 Redis (`lyrica:*` via `SCAN`), L3 disk files, negative cache, translation cache, and metadata cache.
 
 ```bash
-# Using Header
-curl -X POST "http://127.0.0.1:9999/cache/clear" \
-     -H "X-ADMIN-KEY: your_admin_key"
-
-# Using Query Param
-curl -X POST "http://127.0.0.1:9999/cache/clear?key=your_admin_key"
-```
-
-```json
-{
-  "status": "success",
-  "data": {
-    "cleared": true,
-    "message": "All cache tiers successfully purged",
-    "timestamp": "2026-10-26T03:45:00.000000+00:00"
-  }
-}
+curl -X POST "http://127.0.0.1:5002/cache/clear" \
+     -H "Authorization: Bearer your_admin_key"
 ```
 
 ---
 
 ## 3. Proxy Pool Administration (`/v2/proxy/*`)
 
-Lyrica includes a thread-safe round-robin proxy pool to prevent IP blocking on cloud providers.
+All `/v2/proxy/*` endpoints require admin authentication (`Authorization: Bearer ...` or `X-ADMIN-KEY`).
 
-### List Active Proxies (`GET /v2/proxy/list`)
-Returns all active proxies in the pool (passwords and credentials are automatically masked):
-
-```http
-GET /v2/proxy/list
-```
-
-```json
-{
-  "status": "success",
-  "data": {
-    "total_proxies": 2,
-    "proxies": [
-      { "url": "http://user:***@proxy1.example.com:8080", "status": "active" },
-      { "url": "socks5://proxy2.example.com:1080", "status": "active" }
-    ]
-  }
-}
-```
-
-### Add Proxy to Pool (`POST /v2/proxy/set`)
-Dynamically adds an HTTP, HTTPS, or SOCKS5 proxy to the pool without server restart:
-
-```bash
-curl -X POST "http://127.0.0.1:9999/v2/proxy/set" \
-     -H "X-ADMIN-KEY: your_admin_key" \
-     -H "Content-Type: application/json" \
-     -d '{"proxy": "http://user:password@proxy.example.com:8080"}'
-```
-
-### Remove Proxy from Pool (`POST /v2/proxy/remove` or `DELETE`)
-
-```bash
-curl -X POST "http://127.0.0.1:9999/v2/proxy/remove" \
-     -H "X-ADMIN-KEY: your_admin_key" \
-     -H "Content-Type: application/json" \
-     -d '{"proxy": "http://user:password@proxy.example.com:8080"}'
-```
-
-### Clear All Proxies (`POST /v2/proxy/clear`)
-
-```bash
-curl -X POST "http://127.0.0.1:9999/v2/proxy/clear" \
-     -H "X-ADMIN-KEY: your_admin_key"
-```
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/v2/proxy/list` | List active proxies (credentials masked as `****:****`) |
+| `POST` | `/v2/proxy/set` | Add a proxy URL (`{"proxy": "http://..."}`) |
+| `DELETE` | `/v2/proxy/remove` | Remove a proxy URL (`{"proxy": "http://..."}`) |
+| `POST` | `/v2/proxy/clear` | Remove all proxies from the pool |
 
 ---
 
-## 4. Configuration Management (`/config/*`)
+## 4. Runtime Configuration (`/config/*`)
 
-Lyrica supports runtime preference modification via `.lyrica.config`.
+Both endpoints require admin authentication. Proxy URLs are masked and filesystem paths (`config_path`, `cache.dir`) are redacted in the response.
 
-### Check Configuration Status (`GET /config/status`)
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/config/status` | Inspect active `.lyrica.config` values (masked/redacted) |
+| `POST` | `/config/reload` | Reload `.lyrica.config` from disk without restarting |
 
-```http
-GET /config/status
-```
-
-```json
-{
-  "status": "success",
-  "data": {
-    "config_path": ".lyrica.config",
-    "defaults": {
-      "default_source": "lrclib",
-      "fast_mode": false,
-      "timestamps": false
-    }
-  }
-}
-```
-
-### Hot-Reload Configuration (`POST /config/reload`)
-Re-reads `.lyrica.config` from disk without restarting the application:
-
-```bash
-curl -X POST "http://127.0.0.1:9999/config/reload" \
-     -H "X-ADMIN-KEY: your_admin_key"
-```
-
----
-
-## 5. Web Interface (`GET /app`)
-
-Lyrica includes a built-in interactive web UI at `/app` for visual lyrics lookup, playback, translation testing, and karaoke demonstrations.
+> [!NOTE]
+> Failed admin authentication attempts are tracked per client IP. After `LYRICA_ADMIN_MAX_FAILURES` (default `5`) invalid attempts within `LYRICA_ADMIN_FAILURE_WINDOW` (default `300s`), the client receives `429 Too Many Requests` for `LYRICA_ADMIN_LOCKOUT_SECONDS` (default `300s`).

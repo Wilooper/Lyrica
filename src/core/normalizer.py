@@ -22,6 +22,7 @@ aggressive and is the right tool for fuzzy matching and search queries.
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 import re
 import unicodedata
 
@@ -60,8 +61,15 @@ _PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _WS_RE = re.compile(r"\s+", re.UNICODE)
 _AND_RE = re.compile(r"\s*&\s*")
 
-# A sequence equal to the default order carries no extra information.
-DEFAULT_SEQUENCE = "1,2,3,4,5,6,7,8"
+# Derived dynamically from the live source registry; kept as a fallback constant
+# only when fetch_controller is not yet imported.
+def get_default_sequence_ids() -> str:
+    try:
+        from src.fetch_controller import _SOURCE_BY_ID, _SOURCE_ORDER
+        id_by_name = {name: sid for sid, name in _SOURCE_BY_ID.items()}
+        return ",".join(str(id_by_name[n]) for n in _SOURCE_ORDER if n in id_by_name)
+    except Exception:
+        return "2,7,12,1,14,4,5,9,10,11,15,16,17,18,20,19,21"
 
 
 def _strip_bracket_noise(text: str) -> str:
@@ -71,11 +79,14 @@ def _strip_bracket_noise(text: str) -> str:
     return _BRACKET_RE.sub(_replace, text)
 
 
+_MAX_NORMALIZE_LEN = 512
+
+
 def normalize_text(value: str | None) -> str:
     """Return the canonical form of an artist/title string."""
     if not value:
         return ""
-    text = unicodedata.normalize("NFKC", str(value)).casefold()
+    text = unicodedata.normalize("NFKC", str(value)[:_MAX_NORMALIZE_LEN]).casefold()
     text = _APOSTROPHE_RE.sub("", text)
     text = _AND_RE.sub(" and ", text)
     text = _strip_bracket_noise(text)
@@ -102,7 +113,7 @@ def variant_tags(value: str | None) -> tuple[str, ...]:
     """
     if not value:
         return ()
-    text = unicodedata.normalize("NFKC", str(value)).casefold()
+    text = unicodedata.normalize("NFKC", str(value)[:_MAX_NORMALIZE_LEN]).casefold()
     segments = [match.group(0) for match in _BRACKET_RE.finditer(text)]
     segments.extend(_DASH_SPLIT_RE.split(text)[1:])
     tags = {
@@ -124,6 +135,7 @@ def _identity_text(value: str | None) -> str:
     return f"raw:{raw}" if raw else ""
 
 
+@lru_cache(maxsize=10000)
 def normalize_identity(artist: str | None, song: str | None) -> tuple[str, str]:
     """Return the ``(artist, title)`` cache identity.
 
@@ -139,19 +151,26 @@ def normalize_identity(artist: str | None, song: str | None) -> tuple[str, str]:
 
 
 def normalize_sequence(sequence) -> str:
-    """Collapse every accepted sequence representation to one stable string.
+    """Collapse every accepted sequence representation to canonical comma-separated IDs.
 
-    ``None``, the configured default order, and the literal default list all
-    map to the empty string so they share a cache entry.
+    ``None`` and the configured default order map to ``""`` so they share a key.
     """
     if sequence is None:
         return ""
-    if isinstance(sequence, (list, tuple)):
-        parts = [str(part).strip() for part in sequence if str(part).strip()]
-    else:
-        parts = [part.strip() for part in str(sequence).split(",") if part.strip()]
-    value = ",".join(parts)
-    return "" if value == DEFAULT_SEQUENCE else value
+    try:
+        from src.fetch_controller import _SOURCE_BY_ID, _normalize_sequence
+        names = _normalize_sequence(sequence)
+        id_by_name = {name: str(sid) for sid, name in _SOURCE_BY_ID.items()}
+        ids = [id_by_name[n] for n in names if n in id_by_name]
+        value = ",".join(ids)
+        return "" if value == get_default_sequence_ids() else value
+    except Exception:
+        if isinstance(sequence, (list, tuple)):
+            parts = [str(part).strip() for part in sequence if str(part).strip()]
+        else:
+            parts = [part.strip() for part in str(sequence).split(",") if part.strip()]
+        value = ",".join(parts)
+        return "" if value == get_default_sequence_ids() else value
 
 
 def duration_bucket(duration_ms: int | float | None) -> str:

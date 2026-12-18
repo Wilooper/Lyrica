@@ -1,0 +1,46 @@
+{
+  "case": "capabilities_v2",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

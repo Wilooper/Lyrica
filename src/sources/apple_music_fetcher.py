@@ -42,7 +42,6 @@ import httpx
 from lxml import etree
 
 from src.config import (
-    APPLE_MUSIC_USER_TOKEN,
     APPLE_STOREFRONT,
     APPLE_LYRICS_LANGUAGE,
     APPLE_LYRICS_SCRIPT,
@@ -223,13 +222,13 @@ async def _am_resolve_storefront(
     url = f"{_PUBLIC_BASE_URL}/me/storefront"
     data = await _am_request(client, url, headers)
     if not data:
-        return _DEFAULT_STOREFRONT
+        return _resolve_storefront()
     storefronts = data.get("data") or []
     if storefronts and isinstance(storefronts[0], dict):
         sf = storefronts[0].get("id")
         if sf:
             return str(sf).lower()
-    return _DEFAULT_STOREFRONT
+    return _resolve_storefront()
 
 
 def _extract_ttml_from_response(body: dict) -> str | None:
@@ -787,19 +786,11 @@ def _sec_to_ms(seconds: float | None) -> int | None:
     return int(round(seconds * 1000))
 
 
-# ── Syllable-level timing check ──────────────────────────────────────────────
-
-def _has_syllable_timing(ttml_text: str) -> bool:
-    """Quick check: does the TTML contain any timed <span> elements?"""
-    if not ttml_text:
-        return False
-    return "<span" in ttml_text and "begin" in ttml_text
-
-
 # ── Fetcher ──────────────────────────────────────────────────────────────────
 
 class AppleMusicFetcher(BaseFetcher):
     source_name = "apple_music"
+    tiers = ('syllable', 'word', 'line')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
     def __init__(self):
         self._developer_token = _resolve_developer_token()
@@ -869,7 +860,7 @@ class AppleMusicFetcher(BaseFetcher):
         try:
             async with httpx.AsyncClient(**client_kwargs) as client:
                 # ── Auto-resolve storefront if not explicitly set ────────────
-                if not os.getenv("APPLE_STOREFRONT") and not self._storefront:
+                if not os.getenv("APPLE_STOREFRONT") and self._user_token:
                     storefront = await _am_resolve_storefront(client, headers)
 
                 # ── Step 1: Search catalog for the song ──────────────────────

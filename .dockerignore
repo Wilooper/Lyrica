@@ -36,15 +36,22 @@ docker-compose.yml
 .dockerignore
 
 # ── Documentation (not needed at runtime)
+docs/
 guide/
 Test/
+tests/
+goldens/
+benchmarks/
 scripts/
+*.patch
+benchmark_*.json
 *.md
 !README.md
 LICENSE
 CODE_OF_CONDUCT.md
 CONTRIBUTING.md
 SECURITY.md
+.pytest_cache/
 
 # ── CI / Config ───────────────────────
 .agents/

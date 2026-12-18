@@ -1,0 +1,55 @@
+{
+  "case": "trending_ok",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "success",
+        "data": {
+          "country": "US",
+          "trending": [
+            {
+              "song_id": "1",
+              "title": "Yellow",
+              "artist": "Coldplay",
+              "album": "Unknown",
+              "rank": 1,
+              "plays": 0,
+              "growth_rate": 0.0,
+              "thumbnail": "https://img.example/1.jpg",
+              "duration_seconds": null,
+              "explicit": false,
+              "genre": "Rock",
+              "url": "https://music.apple.com/song/1",
+              "timestamp": "2026-12-14T16:02:09.133873"
+            },
+            {
+              "song_id": "2",
+              "title": "Fix You",
+              "artist": "Coldplay",
+              "album": "Unknown",
+              "rank": 2,
+              "plays": 0,
+              "growth_rate": 0.0,
+              "thumbnail": "https://img.example/2.jpg",
+              "duration_seconds": null,
+              "explicit": false,
+              "genre": "Rock",
+              "url": "https://music.apple.com/song/2",
+              "timestamp": "2026-12-14T16:02:09.133885"
+            }
+          ],
+          "total": 2,
+          "timestamp": "2026-12-14T10:32:09.133904+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

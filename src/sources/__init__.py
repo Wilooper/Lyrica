@@ -5,26 +5,19 @@ Exposes ALL_FETCHERS: a dict of fetcher name → fetcher instance.
 
 Fetchers are instantiated lazily (at import time here, but each fetcher's
 internal clients are lazy too) so a missing optional dependency like
-lyricsgenius or ytmusicapi won't crash the whole server — it will just
+lyricsgenius won't crash the whole server — it will just
 make that fetcher silently unavailable.
 
-Source status (as of 2026-11-03):
-  ACTIVE:
-    genius       — optional GENIUS_TOKEN; falls back to public search
-    lrclib       — free, synced + plain, very reliable
-    netease      — via syncedlyrics; synced LRC, large catalog
-    megalobiz    — via syncedlyrics; synced LRC, user-contributed
-    musixmatch   — loaded only when MUSIXMATCH_TOKEN is set
-    lrcmux       — Musixmatch via api.lrcmux.dev; line & word-level sync, no token
-    apple_music  — requires APPLE_MUSIC_DEVELOPER_TOKEN (syllable/word/line sync)
+Every fetcher declares its native sync ``tiers`` (see BaseFetcher); the fetch
+controller, /v2/capabilities and the home page all derive from that, so the
+authoritative per-source list lives in each fetcher class (and in the README
+"Provider Registry" table).
 
-  DISABLED (not loaded):
-    youtube      — temporarily disabled; fetcher is being rebuilt because the
-                    current implementation adds overhead without reliable output
-    simpmusic    — removed (api-lyrics.simpmusic.org is unreliable)
-    lyricsovh    — no results / unreliable
-    chartlyrics  — XML API dead
-    lyricsfreek  — DNS failure (domain dead)
+Token-gated (loaded only when configured): musixmatch (MUSIXMATCH_TOKEN),
+apple_music (APPLE_MUSIC_DEVELOPER_TOKEN).
+
+Removed / not registered: youtube, simpmusic, chartlyrics, lyricsfreek, and
+lyricsplus (upstream is an unreachable Cloudflare Tunnel).
 """
 import os
 from src.logger import get_logger
@@ -43,11 +36,28 @@ def _try_import(name: str, module: str, cls: str):
         logger.warning(f"Fetcher '{name}' unavailable: {e}")
 
 # ── Active fetchers ──────────────────────────────────────────────────────────
-_try_import("genius",     "src.sources.genius_fetcher",      "GeniusFetcher")
-_try_import("lrclib",     "src.sources.lrclib_fetcher",      "LRCLIBFetcher")
-_try_import("netease",    "src.sources.netease_fetcher",     "NetEaseFetcher")
-_try_import("megalobiz",  "src.sources.megalobiz_fetcher",   "MegalobizFetcher")
-_try_import("lrcmux",     "src.sources.lrcmux_fetcher",      "LrcmuxFetcher")
+_try_import("genius",         "src.sources.genius_fetcher",      "GeniusFetcher")
+_try_import("lrclib",         "src.sources.lrclib_fetcher",      "LRCLIBFetcher")
+_try_import("netease",        "src.sources.netease_fetcher",     "NetEaseFetcher")
+_try_import("megalobiz",      "src.sources.megalobiz_fetcher",   "MegalobizFetcher")
+_try_import("lrcmux",         "src.sources.lrcmux_fetcher",      "LrcmuxFetcher")
+
+# ── New standalone-service adapters (Lyrica v2 R&D) ──────────────────────────
+_try_import("kugou",          "src.sources.kugou_fetcher",       "KugouFetcher")
+_try_import("melon",          "src.sources.utanet_fetcher",      "UtanetFetcher")
+_try_import("better_lyrics",  "src.sources.better_lyrics_fetcher", "BetterLyricsFetcher")
+_try_import("lrc_red",        "src.sources.lrc_red_fetcher",     "LrcRedFetcher")
+_try_import("ytmusic",        "src.sources.ytmusic_fetcher",     "YTMusicFetcher")
+_try_import("qqmusic",        "src.sources.qqmusic_fetcher",     "QQMusicFetcher")
+_try_import("kuwo",           "src.sources.kuwo_fetcher",        "KuwoFetcher")
+_try_import("petitlyrics",    "src.sources.petitlyrics_fetcher", "PetitLyricsFetcher")
+_try_import("vibe",           "src.sources.vibe_fetcher",        "VibeFetcher")
+_try_import("lyricsovh",      "src.sources.lyricsovh_fetcher",   "LyricsOvhFetcher")
+_try_import("genie",          "src.sources.genie_fetcher",       "GenieFetcher")
+_try_import("unison",         "src.sources.unison_fetcher",      "UnisonFetcher")
+# lyricsplus discarded: upstream (lyricsplus.prjktla.my.id) is an unreachable
+# Cloudflare Tunnel (HTTP 530). Standalone code is kept under
+# services/lyricsplus_standalone for reference but is NOT registered.
 
 # ── Musixmatch (requires a token) ────────────────────────────────────────────
 # The unauthenticated endpoint returns 401, so do not even instantiate the
@@ -56,12 +66,6 @@ if os.getenv("MUSIXMATCH_TOKEN"):
     _try_import("musixmatch", "src.sources.musixmatch_fetcher", "MusixmatchFetcher")
 else:
     logger.info("Musixmatch fetcher skipped (set MUSIXMATCH_TOKEN to enable)")
-
-# ── YouTube Music (temporarily disabled) ─────────────────────────────────────
-# The current 3-layer implementation adds latency without reliable output.
-# It is being rebuilt; keep the module importable for the rewrite but do not
-# register it in ALL_FETCHERS.
-# _try_import("youtube", "src.sources.youtube_fetcher", "YoutubeFetcher")
 
 # ── Apple Music (requires developer token) ───────────────────────────────────
 # Only loaded when APPLE_MUSIC_DEVELOPER_TOKEN or DEVELOPER_TOKEN is set.
@@ -75,9 +79,6 @@ else:
     )
 
 # ── Disabled fetchers (do NOT load into ALL_FETCHERS) ────────────────────────
-# _try_import("simpmusic",   "src.sources.simp_music_fetcher",  "SimpMusicFetcher")   # removed
-# _try_import("lyricsovh",   "src.sources.lyricsovh_fetcher",   "LyricsOvhFetcher")   # dead
-# _try_import("chartlyrics", "src.sources.chartlyrics_fetcher", "ChartLyricsFetcher") # dead
-# _try_import("lyricsfreek", "src.sources.lyricsfreek_fetcher", "LyricsFreekFetcher") # DNS dead
+# lyricsovh is enabled above; dead fetchers were removed entirely.
 
 logger.info(f"Active fetchers: {list(ALL_FETCHERS.keys())}")

@@ -1,0 +1,34 @@
+{
+  "case": "trending_bad_country",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:32:09Z",
+  "responses": [
+    {
+      "status": 400,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "error",
+        "error": {
+          "message": "Invalid country code: ZZ",
+          "valid_countries": [
+            "us",
+            "gb",
+            "in",
+            "br",
+            "jp",
+            "de",
+            "fr",
+            "ca",
+            "au",
+            "mx"
+          ],
+          "timestamp": "2026-12-14T10:32:09.135784+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

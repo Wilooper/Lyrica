@@ -403,28 +403,6 @@ def format_metadata(metadata: Dict) -> Dict:
         return {}
 
 
-async def enhance_lyrics_with_metadata(lyrics_response: Dict, artist: str, song: str) -> Dict:
-    """Add metadata to lyrics response (async)."""
-    try:
-        metadata_result = await get_song_metadata_async(artist, song)
-        if metadata_result.get("success"):
-            formatted = format_metadata(metadata_result["metadata"])
-            lyrics_response["metadata"] = formatted
-        else:
-            lyrics_response["metadata"] = {
-                "error": metadata_result.get("error", "Could not fetch metadata"),
-                "success": False
-            }
-        return lyrics_response
-    except Exception as e:
-        logger.error(f"Enhance lyrics error: {e}")
-        lyrics_response["metadata"] = {
-            "error": str(e),
-            "success": False
-        }
-        return lyrics_response
-
-
 async def get_metadata_only(artist: str, song: str) -> Dict:
     """Get only metadata without lyrics (async)."""
     try:
@@ -454,33 +432,3 @@ async def get_metadata_only(artist: str, song: str) -> Dict:
             "sources": [],
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         }
-
-
-# Synchronous wrapper for backward compatibility
-def get_song_metadata(artist: str, song: str) -> Dict:
-    """Sync wrapper for get_song_metadata_async.
-
-    Prefer ``await get_song_metadata_async`` in async code. This helper uses a
-    fresh loop and cleanly handles being called from a thread that already has
-    a running loop.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(get_song_metadata_async(artist, song))
-
-    # Already inside an event loop: run the coroutine in its own thread/loop.
-    outcome: dict = {}
-
-    def _runner():
-        try:
-            outcome["value"] = asyncio.run(get_song_metadata_async(artist, song))
-        except BaseException as exc:
-            outcome["error"] = exc
-
-    thread = threading.Thread(target=_runner, daemon=True)
-    thread.start()
-    thread.join()
-    if "error" in outcome:
-        raise outcome["error"]
-    return outcome["value"]

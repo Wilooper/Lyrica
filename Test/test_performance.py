@@ -24,7 +24,7 @@ from src.cache import (
     clear_cache,
     cache_stats,
 )
-from src.app import create_app
+from _asgi_compat import create_app  # noqa: E402
 
 
 def format_table_row(name: str, total_req: int, rps: float, p50: float, p95: float, p99: float) -> str:

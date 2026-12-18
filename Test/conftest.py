@@ -14,6 +14,7 @@ import os
 # test module only works when that module happens to be collected first.
 os.environ.setdefault("ADMIN_KEY", "test-admin-key")
 os.environ.setdefault("RATELIMIT_ENABLED", "false")
+os.environ.setdefault("LYRICA_RATELIMIT_ENABLED", "false")
 os.environ.setdefault("LOG_LEVEL", "WARNING")
 
 import pytest
@@ -38,7 +39,7 @@ def _finalize_event_loops():
     import gc
 
     try:
-        from src.router import _close_thread_loops
+        from src.lyrics_core import _close_thread_loops
 
         _close_thread_loops()
     except Exception:

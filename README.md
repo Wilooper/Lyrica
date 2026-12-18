@@ -18,8 +18,10 @@
 </p>
 
 > [!IMPORTANT]
-> This is the **v2-beta-rollout** beta release. The existing v1 API at
-> `/lyrics/` is unchanged; new clients should use `/v2/lyrics`. See
+> This is the **v2-beta-rollout** beta release. `/lyrics` and `/lyrics/` are now
+> hidden aliases of `/v2/lyrics` (lean v2 response shape); the v1 query flags
+> `timestamps`, `word`, `syllabus` and `sequence` are still honoured, but `mood` and
+> `metadata` are not part of the lyrics response any more (use `/metadata`). See
 > [the release notes](docs/release-notes/v2-beta-rollout.md) for test results,
 > performance matrices, and known limitations.
 
@@ -37,15 +39,15 @@ Whether you are building a **karaoke player**, a **music streaming client**, an 
 - ✅ **Verified Results**: Every provider response is scored for title, artist, duration, content sanity, and LRC validity before it can be served or cached. Wrong-song results are rejected.
 - 🧠 **Canonical Caching**: One fetch per song, not one per flag combination. Raw lyrics are cached at their richest tier and derived down on demand; concurrent misses are coalesced with singleflight and confirmed absences use a short negative cache.
 - 🛡️ **Provider Safety**: Per-provider token buckets, circuit breakers, bulkheads, and live latency/error metrics at `/v2/health`.
-- 📦 **Lean v2 API**: `/v2/lyrics` returns compact `[start_ms, text]` lines (about 60% smaller than v1) with ETag/304 support. The v1 endpoint `/lyrics/` is unchanged.
+- 📦 **Lean v2 API**: `/v2/lyrics` returns compact `[start_ms, text]` lines (about 60% smaller than v1) with ETag/304 support. `/lyrics` and `/lyrics/` serve the same v2 payload.
 - ⏱️ **Multi-Granular Synchronization**:
   - **Line-Level (LRC)**: Sentence-by-sentence millisecond timing (`&timestamps=true`).
-  - **Word-Level (Karaoke)**: Per-word start and end timing for real-time highlighting (`&word=true`). Word-sync requests are routed only to Lrcmux and Apple Music.
-  - **Syllable-Level**: Sub-word vocal syllable timing via Apple Music AMP API (`&syllabus=true`). Syllable requests use Apple Music first, then Lrcmux.
+  - **Word-Level (Karaoke)**: Per-word start and end timing for real-time highlighting (`&word=true`). Word-sync requests are routed only to sources that declare word sync (see the Provider Registry).
+  - **Syllable-Level**: Sub-word vocal syllable timing via Apple Music AMP API (`&syllabus=true`). Syllable requests need Apple Music; other sources fall back to word/line.
 - 🤖 **AI Translation & Romanization**: Real-time lyrics translation and script transliteration via Groq LLMs.
 - ⚡ **68,000+ L1 Lookups/sec**: Multi-tier cache architecture (L1 In-Memory LRU + L2 Redis + L3 Disk) ensures sub-millisecond latency on cache hits, as measured in the v2-beta-rollout release benchmark.
 - 📊 **Track Intelligence**: Integrated mood analysis, emotional polarity, and rich metadata (cover art, genre, release date).
-- 🛡️ **Production-Hardened**: Gunicorn `gevent` concurrency (2,000+ conns/worker), unprivileged Docker user, `tini` PID 1, and health checks.
+- 🛡️ **Production-Hardened**: FastAPI + Uvicorn ASGI server, async `/health` and `/health/ready` probes, lookup concurrency semaphore (`503` backpressure), trusted-proxy rate limiting, admin lockout, and security headers.
 
 ---
 
@@ -211,20 +213,42 @@ graph LR
 
 ## 🎵 Provider Registry
 
-| ID | Provider | Lyrics Type | Sync Capabilities | Authentication |
-|:---:|---|---|---|---|
-| **1** | **Genius** | Plain | Complete Verses (Depth-Tracking) | None needed (Public Web Search fallback) or `GENIUS_TOKEN` |
-| **2** | **LRCLIB** | Timestamped + Plain | Line-Level | Free, no token required |
-| **3** | **YouTube Music** | — | — | Temporarily disabled (fetcher being rebuilt) |
-| **4** | **NetEase** | Timestamped | Line-Level | Free |
-| **5** | **Megalobiz** | Timestamped | Line-Level | Free |
-| **6** | **Musixmatch** | Timestamped | Line-Level | `MUSIXMATCH_TOKEN` (required to load) |
-| **7** | **Lrcmux** | Timestamped + Word-Level | Line & Word | Free via `api.lrcmux.dev` |
-| **8** | **Apple Music** | Timestamped + Word + Syllable | Line, Word & Syllable | `APPLE_MUSIC_DEVELOPER_TOKEN` (required to load) |
+**Sync codes:** **S** = syllable (+ word), **W** = word, **L** = line, **P** = plain. A source also serves every
+lower tier (a `W` source can answer `line` and `plain` requests). The live list for your server, generated from the
+loaded fetchers, is at `GET /v2/capabilities` (`provider_details`) and in the `fetchers` map of `GET /`.
 
-*Default Fallback Sequence:* `LRCLIB (2) → Lrcmux (7) → Genius (1) → NetEase (4) → Megalobiz (5) → Musixmatch (6) → Apple Music (8)`
+| ID | Provider | Sync | Notes / authentication |
+|:---:|---|:---:|---|
+| **1** | Genius | `P` | Free; optional `GENIUS_TOKEN` |
+| **2** | LRCLIB | `W L P` | Free; word sync only for records that report `hasWordSync` |
+| **4** | NetEase | `L P` | Free, via `syncedlyrics` |
+| **5** | Megalobiz | `L P` | Free, via `syncedlyrics` |
+| **6** | Musixmatch | `L P` | Needs `MUSIXMATCH_TOKEN` (not loaded otherwise) |
+| **7** | Lrcmux | `W L P` | Free, Musixmatch lyrics via `api.lrcmux.dev` |
+| **8** | Apple Music | `S W L` | Needs `APPLE_MUSIC_DEVELOPER_TOKEN` (not loaded otherwise) |
+| **9** | Kugou | `W L P` | Free; word timing comes from KRC (Chinese catalogue) |
+| **10** | Melon (Utanet) | `P` | Free; needs `selectolax` |
+| **11** | Better Lyrics | `W L P` | Free; TTML |
+| **12** | Lrc.red | `W L P` | Free |
+| **14** | YouTube Music | `L P` | Free |
+| **15** | QQ Music | `L P` | Free (Chinese catalogue) |
+| **16** | Kuwo | `L P` | Free (Chinese catalogue) |
+| **17** | PetitLyrics | `P` | Free (Japanese catalogue) |
+| **18** | Naver VIBE | `L P` | Free (Korean catalogue) |
+| **19** | lyrics.ovh | `P` | Free |
+| **20** | Genie | `P` | Free (Korean catalogue) |
+| **21** | Unison | `W L P` | Free; TTML via `unison.betterlyrics.org` |
 
-Providers that require a token are omitted from the sequence when the token is not configured. For `word=true` or `syllabus=true`, automatic routing is restricted to Lrcmux and Apple Music.
+IDs are a stable public contract (`&sequence=2,7`); sources added later get the next free ID automatically.
+
+**Adding a source:** write a `BaseFetcher` subclass, set `tiers = ("word", "line", "plain")` (its native tiers, best
+first), and register it in `src/sources/__init__.py`. Routing for word/syllable/plain requests is derived from `tiers`;
+no other list needs editing.
+
+*Default fallback order:* `LRCLIB → Lrcmux → Lrc.red → Genius → YouTube Music → NetEase → Megalobiz → Kugou → Melon →
+Better Lyrics → QQ Music → Kuwo → PetitLyrics → VIBE → Genie → lyrics.ovh → Musixmatch → Apple Music → Unison`
+(sources that are not loaded are skipped). For `word` requests routing is restricted to the `W`/`S` sources, tried in
+this order: Lrcmux, Apple Music, Lrc.red, LRCLIB, Unison, Better Lyrics, Kugou.
 
 ---
 

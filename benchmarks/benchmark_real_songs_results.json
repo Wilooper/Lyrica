@@ -1,0 +1,51 @@
+{
+  "providers": [
+    {
+      "provider": "ytmusic",
+      "total": 3,
+      "successes": 3,
+      "failures": 0,
+      "success_rate_percent": 100.0,
+      "p25_ms": 40102.6,
+      "p50_ms": 41718.3,
+      "p90_ms": 65273.2,
+      "p99_ms": 70573.0,
+      "mean_ms": 50455.7
+    }
+  ],
+  "results": [
+    {
+      "provider": "ytmusic",
+      "artist": "Coldplay",
+      "song": "Yellow",
+      "success": true,
+      "latency_ms": 71161.89166699951,
+      "strategy": "candidate_dom",
+      "error": null,
+      "lyrics_len": 983,
+      "platform_has_lyrics": null
+    },
+    {
+      "provider": "ytmusic",
+      "artist": "The Weeknd",
+      "song": "Blinding Lights",
+      "success": true,
+      "latency_ms": 38486.8340160001,
+      "strategy": "candidate_dom",
+      "error": null,
+      "lyrics_len": 1244,
+      "platform_has_lyrics": null
+    },
+    {
+      "provider": "ytmusic",
+      "artist": "Ed Sheeran",
+      "song": "Shape of You",
+      "success": true,
+      "latency_ms": 41718.303734000074,
+      "strategy": "candidate_dom",
+      "error": null,
+      "lyrics_len": 3212,
+      "platform_has_lyrics": null
+    }
+  ]
+}

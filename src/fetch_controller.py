@@ -18,27 +18,107 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import time
 
 from src.core import providers
-from src.core.tiers import detect_tier
+from src.core.tiers import detect_tier, requested_tier, tier_rank
 from src.core.verifier import verdict_summary, verify_result
 from src.logger import get_logger
 from src.sources import ALL_FETCHERS
+from src.sources.base_fetcher import (
+	ProviderAuthError,
+	ProviderError,
+	ProviderHTTPError,
+	ProviderRateLimited,
+	fetcher_tiers,
+)
 
 logger = get_logger("fetch_controller")
 
-_SOURCE_ORDER = ["lrclib", "lrcmux", "genius", "youtube", "netease", "megalobiz", "musixmatch", "apple_music"]
+# Provider preference order for the default fetch chain. Sources that are
+# registered but not listed here are appended automatically, so a newly added
+# fetcher is never silently skipped (the old hardcoded list drifted from
+# ALL_FETCHERS every time a source was added).
+_SOURCE_PRIORITY = [
+	"lrclib", "unison", "lrcmux", "lrc_red", "genius", "ytmusic", "netease",
+	"megalobiz", "kugou", "melon", "better_lyrics", "qqmusic", "kuwo",
+	"petitlyrics", "vibe", "genie", "lyricsovh", "musixmatch", "apple_music",
+]
+
+
+def _build_source_order() -> list[str]:
+	ordered = [name for name in _SOURCE_PRIORITY if name in ALL_FETCHERS]
+	ordered += sorted(name for name in ALL_FETCHERS if name not in ordered)
+	return ordered
+
+
+_SOURCE_ORDER = _build_source_order()
+
+# Numeric IDs are a public API contract (clients pass &sequence=2). Never
+# renumber an existing entry; new sources get appended IDs automatically.
 _SOURCE_BY_ID = {
 	1: "genius",
 	2: "lrclib",
-	3: "youtube",
 	4: "netease",
 	5: "megalobiz",
 	6: "musixmatch",
 	7: "lrcmux",
 	8: "apple_music",
+	9: "kugou",
+	10: "melon",
+	11: "better_lyrics",
+	12: "lrc_red",
+	14: "ytmusic",
+	15: "qqmusic",
+	16: "kuwo",
+	17: "petitlyrics",
+	18: "vibe",
+	19: "lyricsovh",
+	20: "genie",
+	21: "unison",
 }
+
+
+def _append_missing_source_ids() -> None:
+	_next = max(_SOURCE_BY_ID) + 1
+	mapped = set(_SOURCE_BY_ID.values())
+	for name in _SOURCE_ORDER:
+		if name not in mapped:
+			_SOURCE_BY_ID[_next] = name
+			mapped.add(name)
+			_next += 1
+
+
+_append_missing_source_ids()
+
+# Capability tables are DERIVED from each fetcher's declared ``tiers`` (see
+# BaseFetcher), so adding a source never requires editing a list here. The
+# ``*_PREFERRED`` tuples only fix the try-order among capable providers
+# (richest/most reliable first); capable providers not named are appended.
+_WORD_PREFERRED = ("lrcmux", "apple_music", "lrc_red", "lrclib", "unison", "better_lyrics")
+_SYLLABLE_PREFERRED = ("apple_music",)
+
+
+def _providers_with_tier(wanted: tuple[str, ...], preferred: tuple[str, ...]) -> tuple[str, ...]:
+	capable = [
+		name for name in _SOURCE_ORDER
+		if any(tier in fetcher_tiers(ALL_FETCHERS[name]) for tier in wanted)
+	]
+	ordered = [name for name in preferred if name in capable]
+	return tuple(ordered + [name for name in capable if name not in ordered])
+
+
+# Providers that can return word (or richer) / syllable sync. Used to restrict
+# word and syllable requests.
+_WORD_CAPABLE = _providers_with_tier(("word", "syllable"), _WORD_PREFERRED)
+_SYLLABLE_CAPABLE = _providers_with_tier(("syllable",), _SYLLABLE_PREFERRED)
+# Providers whose best output is plain text: a plain request tries these first
+# so it does not spend a richer provider's quota on unsynced lyrics.
+_PLAIN_ONLY = tuple(
+	name for name in _SOURCE_ORDER if fetcher_tiers(ALL_FETCHERS[name]) == ("plain",)
+)
+_TIER_ORDER = ("syllable", "word", "line", "plain")
 
 
 def _normalize_sequence(sequence) -> list[str]:
@@ -74,6 +154,7 @@ def _meta_init(meta: dict | None) -> dict:
 	meta.setdefault("errors", [])
 	meta.setdefault("not_found", [])
 	meta.setdefault("skipped", [])
+	meta.setdefault("held", [])
 	meta.setdefault("timed_out", [])
 	meta.setdefault("attempts", 0)
 	return meta
@@ -81,19 +162,22 @@ def _meta_init(meta: dict | None) -> dict:
 
 # Fetchers opt in to the requested duration by naming a ``duration_ms`` parameter.
 # A bare ``**kwargs`` does not count, so existing fetchers never get a surprise.
-_DURATION_AWARE: dict[type, bool] = {}
+_FETCHER_PARAMS: dict[type, frozenset] = {}
+_OPTIONAL_PARAMS = ("duration_ms", "word_level", "syllabus")
 
 
-def _fetcher_takes_duration(fetcher) -> bool:
+def _fetcher_params(fetcher) -> frozenset:
+	"""Optional keyword parameters (by name) that ``fetcher.fetch`` accepts."""
 	cls = type(fetcher)
-	aware = _DURATION_AWARE.get(cls)
-	if aware is None:
+	accepted = _FETCHER_PARAMS.get(cls)
+	if accepted is None:
 		try:
-			aware = "duration_ms" in inspect.signature(fetcher.fetch).parameters
+			names = inspect.signature(fetcher.fetch).parameters
+			accepted = frozenset(name for name in _OPTIONAL_PARAMS if name in names)
 		except (TypeError, ValueError):
-			aware = False
-		_DURATION_AWARE[cls] = aware
-	return aware
+			accepted = frozenset()
+		_FETCHER_PARAMS[cls] = accepted
+	return accepted
 
 
 async def _try_fetcher(
@@ -105,16 +189,23 @@ async def _try_fetcher(
 	syllabus: bool = False,
 	meta: dict | None = None,
 	expected_duration_ms: int | None = None,
+	*,
+	identity_hash: str | None = None,
+	track_id: str | None = None,
 ):
 	fetcher = ALL_FETCHERS.get(source_name)
 	if not fetcher:
 		return None
 
+	cost = max(1, int(getattr(fetcher, "cost_per_fetch", 1)))
 	# Single choke point: quota, breaker, and bulkhead before any network I/O.
-	allowed, reason = providers.try_acquire(source_name)
+	allowed, reason = providers.try_acquire(source_name, cost=cost)
 	if not allowed:
 		if meta is not None:
-			meta["skipped"].append({"provider": source_name, "reason": reason})
+			if reason in ("held", "disabled", "suspect"):
+				meta["held"].append({"provider": source_name, "reason": reason})
+			else:
+				meta["skipped"].append({"provider": source_name, "reason": reason})
 		logger.info("Skipping %s for %r - %r: %s", source_name, artist, song, reason)
 		return None
 
@@ -122,28 +213,72 @@ async def _try_fetcher(
 		meta["attempts"] += 1
 
 	started = time.perf_counter()
+	started_network = False
 	try:
 		async with providers.slot(source_name):
+			started_network = True
+			accepted = _fetcher_params(fetcher)
 			extra = {}
-			if expected_duration_ms and _fetcher_takes_duration(fetcher):
+			if expected_duration_ms and "duration_ms" in accepted:
 				extra["duration_ms"] = expected_duration_ms
-			if source_name in ("lrcmux", "apple_music"):
-				outcome = fetcher.fetch(
-					artist, song, timestamps=timestamps, word_level=word_level, syllabus=syllabus, **extra
-				)
-			else:
+			if "word_level" in accepted:
+				extra["word_level"] = word_level
+			if "syllabus" in accepted:
+				extra["syllabus"] = syllabus
+			result = None
+			if track_id:
+				try:
+					by_id = fetcher.fetch_by_id(
+						track_id,
+						artist=artist,
+						song=song,
+						timestamps=timestamps,
+						word_level=word_level,
+						syllabus=syllabus,
+					)
+					result = await by_id if inspect.isawaitable(by_id) else by_id
+				except ProviderError:
+					result = None
+				if result is None and identity_hash:
+					from src.core.provider_index import get_provider_index
+					get_provider_index().mark_stale(identity_hash, source_name)
+			if result is None:
 				outcome = fetcher.fetch(artist, song, timestamps=timestamps, **extra)
-			result = await outcome if inspect.isawaitable(outcome) else outcome
+				result = await outcome if inspect.isawaitable(outcome) else outcome
 	except asyncio.CancelledError:
-		# Fast-mode fan-out cancels the losing tasks. Do not let that leave a
-		# half-open breaker probe permanently in flight.
 		providers.record_aborted(source_name)
+		if not started_network:
+			providers.refund_token(source_name, cost=cost)
 		raise
-	except Exception as e:
-		# One provider must never take down the fallback chain, but failures
-		# have to be visible: debug-level swallowing hid permanent breakage.
+	except ProviderRateLimited as e:
+		latency = time.perf_counter() - started
 		error = providers.redact(f"{type(e).__name__}: {e}")
-		providers.record_failure(source_name, error)
+		providers.record_outcome(source_name, "limited", latency, status=429, retry_after=e.retry_after, error=error)
+		logger.warning("Provider %s rate-limited for %r - %r: %s", source_name, artist, song, error)
+		if meta is not None:
+			meta["errors"].append({"provider": source_name, "error": error})
+		return None
+	except ProviderAuthError as e:
+		latency = time.perf_counter() - started
+		error = providers.redact(f"{type(e).__name__}: {e}")
+		providers.record_outcome(source_name, "auth", latency, status=e.status, error=error)
+		logger.error("Provider %s auth error for %r - %r: %s", source_name, artist, song, error)
+		if meta is not None:
+			meta["errors"].append({"provider": source_name, "error": error})
+		return None
+	except ProviderHTTPError as e:
+		latency = time.perf_counter() - started
+		error = providers.redact(f"{type(e).__name__}: {e}")
+		outcome_kind = "gone" if e.status == 404 else "fail"
+		providers.record_outcome(source_name, outcome_kind, latency, status=e.status, error=error)
+		logger.warning("Provider %s HTTP %s for %r - %r: %s", source_name, e.status, artist, song, error)
+		if meta is not None:
+			meta["errors"].append({"provider": source_name, "error": error})
+		return None
+	except (ProviderError, Exception) as e:
+		latency = time.perf_counter() - started
+		error = providers.redact(f"{type(e).__name__}: {e}")
+		providers.record_outcome(source_name, "fail", latency, error=error)
 		logger.warning("Provider %s failed for %r - %r: %s", source_name, artist, song, error)
 		if meta is not None:
 			meta["errors"].append({"provider": source_name, "error": error})
@@ -152,8 +287,10 @@ async def _try_fetcher(
 	latency = time.perf_counter() - started
 
 	if result is None:
-		# A clean "no such song" response is not a transport failure.
-		providers.record_success(source_name, latency, not_found=True)
+		providers.record_outcome(source_name, "ok", latency, not_found=True)
+		if identity_hash:
+			from src.core.provider_index import get_provider_index
+			get_provider_index().record(identity_hash, source_name, False, latency_ms=latency * 1000)
 		if meta is not None:
 			meta["not_found"].append(source_name)
 		return None
@@ -161,6 +298,9 @@ async def _try_fetcher(
 	verdict = verify_result(artist, song, result, expected_duration_ms=expected_duration_ms)
 	if not verdict.get("accepted"):
 		providers.record_rejected(source_name, str(verdict.get("reason", "invalid")))
+		if identity_hash:
+			from src.core.provider_index import get_provider_index
+			get_provider_index().record(identity_hash, source_name, False, latency_ms=latency * 1000)
 		logger.warning(
 			"Provider %s returned a wrong-song result for %r - %r (confidence %.2f): %s",
 			source_name,
@@ -176,11 +316,29 @@ async def _try_fetcher(
 			})
 		return None
 
-	providers.record_success(source_name, latency)
+	providers.record_outcome(source_name, "ok", latency)
+	conf = verdict.get("confidence", 0.0)
+	if identity_hash:
+		from src.core.provider_index import get_provider_index
+		dur_ms = result.get("duration_ms")
+		if dur_ms is None and isinstance(result.get("duration"), (int, float)):
+			d = float(result["duration"])
+			dur_ms = int(d) if d > 10000 else int(d * 1000)
+		get_provider_index().record(
+			identity_hash,
+			source_name,
+			True,
+			best_tier=detect_tier(result),
+			confidence=conf,
+			duration_ms=dur_ms,
+			provider_track_id=str(result["song_id"]) if result.get("song_id") is not None else None,
+			latency_ms=latency * 1000,
+		)
 	if meta is not None:
+		meta["confidence"] = conf
 		meta["accepted"].append({
 			"provider": source_name,
-			"confidence": verdict.get("confidence", 0.0),
+			"confidence": conf,
 			"latency_ms": round(latency * 1000, 1),
 		})
 	return result
@@ -193,12 +351,13 @@ def _is_timestamped_result(result: dict | None) -> bool:
 
 
 def _is_word_synced_result(result: dict | None) -> bool:
+	# Delegates to detect_tier so the controller and the tier resolver agree
+	# (a line carrying ``"words": None`` is NOT word-synced).
 	if not result:
 		return False
-	if result.get("sync_level") == "word":
+	if result.get("sync_level") in ("word", "syllable"):
 		return True
-	timed = result.get("timed_lyrics") or []
-	return any(isinstance(line, dict) and "words" in line for line in timed)
+	return tier_rank(detect_tier(result)) >= tier_rank("word")
 
 
 def _is_syllable_synced_result(result: dict | None) -> bool:
@@ -206,13 +365,7 @@ def _is_syllable_synced_result(result: dict | None) -> bool:
 		return False
 	if result.get("sync_level") == "syllable":
 		return True
-	timed = result.get("timed_lyrics") or []
-	return any(
-		isinstance(line, dict)
-		and "words" in line
-		and any("syllables" in w for w in line.get("words", []))
-		for line in timed
-	)
+	return tier_rank(detect_tier(result)) >= tier_rank("syllable")
 
 
 # ── Phase-based sync-level fallback ────────────────────────────────────────────
@@ -226,6 +379,61 @@ def _accept_check(word_level: bool, syllabus: bool, timestamps: bool):
 	if timestamps:
 		return _is_timestamped_result
 	return lambda r: r is not None
+
+
+def _tier_chain(requested: str) -> list[str]:
+	"""Ordered sync tiers to try for a request of ``requested`` level.
+
+	Low-tier requests try their own level first, then upgrade; high-tier
+	requests try richest first, then fall back (word -> line -> plain).
+	"""
+	if requested == "plain":
+		return ["plain", "line", "word"]
+	if requested == "line":
+		return ["line", "word", "plain"]
+	if requested == "word":
+		return ["word", "line", "plain"]
+	return ["syllable", "word", "line", "plain"]
+
+
+def _phase_spec(kind: str) -> dict:
+	if kind == "syllable":
+		return {"word_level": True, "syllabus": True, "accept": _is_syllable_synced_result, "timestamps": True}
+	if kind == "word":
+		return {"word_level": True, "syllabus": False, "accept": _is_word_synced_result, "timestamps": True}
+	if kind == "line":
+		return {"word_level": False, "syllabus": False, "accept": _is_timestamped_result, "timestamps": True}
+	return {"word_level": False, "syllabus": False, "accept": (lambda r: r is not None), "timestamps": False}
+
+
+def _promotion_allowed(sources: list[str]) -> bool:
+	"""Whether scarce quota may be spent on a RICHER tier than requested.
+
+	Every provider call costs one token regardless of tier, so under pressure
+	(or when the bucket is nearly empty) promotions are refused, keeping tokens
+	for requests that actually need the richer sync. Downgrades are always
+	allowed - returning something beats returning nothing.
+	"""
+	reserve = max(1, int(os.getenv("LYRICA_PROMOTION_RESERVE", "5")))
+	available = 0.0
+	for name in sources:
+		try:
+			available += float(getattr(providers.get_state(name), "tokens", 0.0))
+		except Exception:
+			continue
+	return available > reserve
+
+
+def _attempted_providers(meta: dict) -> set[str]:
+	"""Provider names that have already answered in this request."""
+	names: set[str] = set()
+	for key in ("accepted", "rejected", "errors", "not_found"):
+		for entry in meta.get(key, []) or []:
+			if isinstance(entry, dict) and entry.get("provider"):
+				names.add(entry["provider"])
+			elif isinstance(entry, str):
+				names.add(entry)
+	return names
 
 
 def _build_sync_phases(
@@ -243,51 +451,30 @@ def _build_sync_phases(
 	    accept     — function(result) -> bool, checks if the result matches this phase
 	"""
 	phases: list[dict] = []
+	requested = requested_tier(timestamps, word_level, syllabus)
 
-	if syllabus and timestamps:
-		# Phase 1: syllable-level from Apple Music only
-		if "apple_music" in source_names:
-			phases.append({
-				"sources": ["apple_music"],
-				"word_level": True,
-				"syllabus": True,
-				"accept": _is_syllable_synced_result,
-			})
-		# Phase 2: word-level from lrcmux + apple_music
-		word_srcs = [s for s in ["lrcmux", "apple_music"] if s in source_names]
-		if word_srcs:
-			phases.append({
-				"sources": word_srcs,
-				"word_level": True,
-				"syllabus": False,
-				"accept": _is_word_synced_result,
-			})
-	# Fall through to line-level phase below
-
-	if word_level and timestamps:
-		# Phase 1: word-level from lrcmux + apple_music
-		word_srcs = [s for s in ["lrcmux", "apple_music"] if s in source_names]
-		if word_srcs:
-			phases.append({
-				"sources": word_srcs,
-				"word_level": True,
-				"syllabus": False,
-				"accept": _is_word_synced_result,
-			})
-
-	# Final phase: line-level (or plain) from all sources. When a word/syllable
-	# request has already been narrowed to word-capable providers, the earlier
-	# phase queried exactly the same sources and captured their best fallback.
-	# Repeating it would double latency for no new result.
-	word_only = bool(source_names) and set(source_names) <= {"lrcmux", "apple_music"}
-	if not (word_only and (word_level or syllabus)):
+	for kind in _tier_chain(requested):
+		spec = _phase_spec(kind)
+		if kind == "syllable":
+			srcs = [s for s in _SYLLABLE_CAPABLE if s in ALL_FETCHERS]
+		elif kind == "word":
+			srcs = [s for s in _WORD_CAPABLE if s in ALL_FETCHERS]
+		elif kind == "plain":
+			# Plain-only providers first, then everyone else.
+			srcs = [s for s in source_names if s in _PLAIN_ONLY]
+			srcs += [s for s in source_names if s not in _PLAIN_ONLY]
+		else:
+			srcs = list(source_names)
+		if not srcs:
+			continue
 		phases.append({
-			"sources": source_names,
-			"word_level": False,
-			"syllabus": False,
-			"accept": _is_timestamped_result if timestamps else (lambda r: r is not None),
+			"sources": srcs,
+			"word_level": spec["word_level"],
+			"syllabus": spec["syllabus"],
+			"accept": spec["accept"],
+			"timestamps": spec["timestamps"] or timestamps,
+			"tier": kind,
 		})
-
 	return phases
 
 
@@ -300,46 +487,92 @@ async def _try_phase(
 	fast_timeout: int,
 	meta: dict | None = None,
 	expected_duration_ms: int | None = None,
+	*,
+	identity_hash: str | None = None,
+	index_priors: dict[str, float] | None = None,
+	script_multipliers: dict[str, float] | None = None,
 ) -> dict | None:
-	"""Try sources within a phase. Returns first matching result or best fallback."""
-	sources = phase["sources"]
+	"""Try sources within a phase using SWRR ranking and optional hedged fast mode."""
+	raw_sources = phase["sources"]
 	wl = phase["word_level"]
 	syl = phase["syllabus"]
 	accept = phase["accept"]
+	tier_name = phase.get("tier") or "line"
+
+	if not raw_sources:
+		return None
+
+	tie = {name: i for i, name in enumerate(raw_sources)}
+	sources = providers.rank(
+		tier_name,
+		raw_sources,
+		tie_breaker=tie,
+		index_priors=index_priors,
+		script_multipliers=script_multipliers,
+	)
+	if meta is not None:
+		ranked_set = set(sources)
+		for name in raw_sources:
+			if name not in ranked_set:
+				st = providers.get_state(name)
+				if st.state in ("held", "disabled", "suspect"):
+					meta["held"].append({"provider": name, "reason": st.state})
 
 	if not sources:
 		return None
 
 	if fast_mode and len(sources) > 1:
-		# Only fan out to providers that can actually serve right now. This
-		# keeps fast mode from burning quota on open breakers or empty buckets.
-		eligible = [name for name in sources if name in ALL_FETCHERS and providers.available(name)]
-		if not eligible:
-			if meta is not None:
-				meta["skipped"].append({"provider": ",".join(sources), "reason": "no_eligible_provider"})
-			return None
-
+		# C5: Hedged requests — start top-ranked provider; if it hasn't answered
+		# after max(own_p95, 1.5s), launch the next up to fast_max_parallel.
+		max_parallel = providers._cfg_int("LYRICA_FAST_MAX_PARALLEL", "fast_max_parallel", 2)
 		loop = asyncio.get_running_loop()
 		deadline = loop.time() + fast_timeout
-		tasks = [
-			asyncio.create_task(
-				_try_fetcher(name, artist, song, timestamps, wl, syl, meta, expected_duration_ms=expected_duration_ms)
-			)
-			for name in eligible
-		]
 		best_fallback = None
-		pending = set(tasks)
+		active: dict[asyncio.Task, str] = {}
+		next_idx = 0
+
+		def _start_next() -> None:
+			nonlocal next_idx
+			if next_idx >= len(sources):
+				return
+			pname = sources[next_idx]
+			next_idx += 1
+			t = asyncio.create_task(
+				_try_fetcher(
+					pname, artist, song, timestamps, wl, syl, meta,
+					expected_duration_ms=expected_duration_ms,
+					identity_hash=identity_hash,
+				)
+			)
+			active[t] = pname
+
 		try:
-			while pending:
+			_start_next()
+			while active:
 				remaining = max(0.0, deadline - loop.time())
 				if remaining <= 0:
 					break
-				done, pending = await asyncio.wait(
-					pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+				# Hedge delay based on the currently running primary's p95
+				if len(active) < max_parallel and next_idx < len(sources):
+					first_name = next(iter(active.values()))
+					st = providers.get_state(first_name)
+					with st.lock:
+						_, p95 = st._latency_percentiles_locked()
+					wait_for = min(remaining, max(p95, 1.5))
+				else:
+					wait_for = remaining
+
+				done, _pending = await asyncio.wait(
+					set(active.keys()), timeout=wait_for, return_when=asyncio.FIRST_COMPLETED
 				)
 				if not done:
+					if len(active) < max_parallel and next_idx < len(sources):
+						_start_next()
+						continue
 					break
+
 				for task in done:
+					active.pop(task, None)
 					try:
 						result = task.result()
 					except asyncio.CancelledError:
@@ -350,23 +583,24 @@ async def _try_phase(
 						return result
 					if result and best_fallback is None:
 						best_fallback = result
-			# Providers still running at the deadline neither failed nor said "no":
-			# record them so the caller never reads this as a definitive miss.
-			if pending and meta is not None:
-				meta["timed_out"].extend(
-					name for name, task in zip(eligible, tasks) if task in pending
-				)
+				if not active and next_idx < len(sources):
+					_start_next()
+
+			if active and meta is not None:
+				meta["timed_out"].extend(active.values())
 			return best_fallback
 		finally:
-			for task in tasks:
+			for task in list(active.keys()):
 				if not task.done():
 					task.cancel()
 
-	# Sequential
+	# Sequential through ranked list
 	best_fallback = None
 	for source_name in sources:
 		result = await _try_fetcher(
-			source_name, artist, song, timestamps, wl, syl, meta, expected_duration_ms=expected_duration_ms
+			source_name, artist, song, timestamps, wl, syl, meta,
+			expected_duration_ms=expected_duration_ms,
+			identity_hash=identity_hash,
 		)
 		if result and accept(result):
 			return result
@@ -403,14 +637,70 @@ async def fetch_lyrics_controller(
 	if not timestamps:
 		source_names = [s for s in source_names if s != "apple_music"]
 
-	# Word/syllable sync is only available from lrcmux and Apple Music. For
-	# normal requests, restrict the whole fallback chain to those providers so
-	# we never burn quota on a provider that cannot satisfy the request.
-	# Explicit &pass=true sequences are left untouched (the caller opted in).
-	if timestamps and (word_level or syllabus) and not pass_param:
-		word_capable = [s for s in ("lrcmux", "apple_music") if s in ALL_FETCHERS]
-		if word_capable:
-			source_names = word_capable
+	# ── P6 routing index & P7 script weighting ─────────────────────────────
+	from src.cache import make_lyrics_cache_key
+	from src.core.provider_index import get_provider_index
+	from src.core.script_detect import detect_scripts, script_multiplier
+
+	identity_hash = make_lyrics_cache_key(artist, song)
+	idx = get_provider_index()
+	idx_rows = await idx.lookup_async(identity_hash)
+	index_priors = idx.get_priors()
+	q_scripts = detect_scripts(f"{artist} {song}")
+	script_mults = {
+		name: script_multiplier(getattr(ALL_FETCHERS.get(name), "scripts", ()), q_scripts)
+		for name in source_names
+	}
+
+	requested_name = requested_tier(timestamps, word_level, syllabus)
+	requested_rank = tier_rank(requested_name)
+	attempted: set[str] = set()
+	overall_fallback = None
+
+	if idx_rows:
+		routed = [
+			pname
+			for pname in source_names
+			if pname in idx_rows
+			and idx_rows[pname].get("has_song")
+			and tier_rank(idx_rows[pname].get("best_tier") or "plain") >= requested_rank
+		]
+		if routed:
+			ranked_routed = providers.rank(
+				requested_name,
+				routed,
+				index_priors=index_priors,
+				script_multipliers=script_mults,
+			)
+			accept_req = _accept_check(word_level, syllabus, timestamps)
+			for r_name in ranked_routed:
+				attempted.add(r_name)
+				row = idx_rows[r_name]
+				res = await _try_fetcher(
+					r_name,
+					artist,
+					song,
+					timestamps,
+					word_level,
+					syllabus,
+					meta,
+					expected_duration_ms=expected_duration_ms,
+					identity_hash=identity_hash,
+					track_id=row.get("provider_track_id"),
+				)
+				if res and accept_req(res):
+					meta["tier"] = detect_tier(res)
+					meta["outcome"] = "success"
+					meta["routed"] = True
+					return {"status": "success", "data": res}
+				if res and overall_fallback is None:
+					overall_fallback = res
+
+	neg_skip = (
+		{p for p, row in idx_rows.items() if not row.get("has_song")}
+		if (idx_rows and not pass_param)
+		else set()
+	)
 
 	# ── Build phase list ────────────────────────────────────────────────────
 	if pass_param:
@@ -426,12 +716,23 @@ async def fetch_lyrics_controller(
 		phases = _build_sync_phases(source_names, word_level, syllabus, timestamps)
 
 	# ── Try phases in order ─────────────────────────────────────────────────
-	overall_fallback = None
 	for phase in phases:
+		# Refuse promotions (a richer tier than requested) when quota is scarce.
+		if phase.get("tier") and tier_rank(phase["tier"]) > requested_rank and not _promotion_allowed(phase["sources"]):
+			meta["skipped"].append({"provider": ",".join(phase["sources"]), "reason": "reserved_for_richer"})
+			continue
+		# Never re-query a provider already tried in this request or negatively indexed.
+		phase = {**phase, "sources": [s for s in phase["sources"] if s not in attempted and s not in neg_skip]}
+		if not phase["sources"]:
+			continue
 		result = await _try_phase(
-			phase, artist, song, timestamps, fast_mode, fast_timeout, meta,
+			phase, artist, song, phase.get("timestamps", timestamps), fast_mode, fast_timeout, meta,
 			expected_duration_ms=expected_duration_ms,
+			identity_hash=identity_hash,
+			index_priors=index_priors,
+			script_multipliers=script_mults,
 		)
+		attempted |= _attempted_providers(meta)
 		if result and phase["accept"](result):
 			meta["tier"] = detect_tier(result)
 			meta["outcome"] = "success"

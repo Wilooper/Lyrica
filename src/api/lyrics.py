@@ -1,0 +1,461 @@
+"""Native FastAPI lyrics routes (v2 semantics) with `config=true` support.
+
+`config=true` lets a client send only ``artist`` and ``song`` and inherit every
+other option (tier, language, translate, romanize, fast) from the developer's
+``.lyrica.config`` file, instead of repeating the parameters on every request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+from datetime import datetime, timezone
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from pydantic import BeforeValidator
+from fastapi.responses import JSONResponse, Response
+
+from src.cache import load_view_async, make_view_cache_key, save_view_async
+from src.core.jsonx import dumps_bytes
+from src.core.normalizer import parse_duration_ms
+from src.core.tiers import (
+    TIERS,
+    VALID_LEAN_FIELDS,
+    derive_view,
+    detect_tier,
+    normalize_tier,
+    requested_tier,
+    tier_rank,
+    to_lean,
+)
+from src.groq_key_manager import get_key_manager
+from src.groq_processor import SUPPORTED_LANGUAGES, normalize_language
+from src.logger import get_logger
+from src.lyrics_core import (
+    _get_raw_lyrics_async,
+    _run_ai_lines_async,
+    _sanitize_text,
+    _view_is_cacheable,
+    _MAX_TEXT_LEN,
+)
+
+from .deps import _client_key, rate_limit
+
+router = APIRouter()
+logger = get_logger("api.lyrics")
+
+_MAX_CONCURRENT_LOOKUPS = max(1, int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", "30")))
+_LOOKUP_SEMAPHORES: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_lookup_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    key = id(loop)
+    sem = _LOOKUP_SEMAPHORES.get(key)
+    if sem is None:
+        sem = asyncio.Semaphore(_MAX_CONCURRENT_LOOKUPS)
+        _LOOKUP_SEMAPHORES[key] = sem
+    return sem
+
+
+def _as_bool(value, default: bool = False) -> bool:
+    if value is None:
+        return default
+    return str(value).strip().lower() == "true"
+
+
+def _true_only(value):
+    """Mirror the historical contract: only the literal ``true`` is truthy.
+
+    Blank -> unset (None); anything else that is not ``true`` -> ``"false"``.
+    Normalising here lets OpenAPI show a clean true/false dropdown without
+    turning junk input (``translate=yes``) into a 422.
+    """
+    if value is None or str(value).strip() == "":
+        return None
+    return "true" if str(value).strip().lower() == "true" else "false"
+
+
+def _unless_false(value):
+    """For default-on flags: only the literal ``false`` switches them off."""
+    if value is None or str(value).strip() == "":
+        return None
+    return "false" if str(value).strip().lower() == "false" else "true"
+
+
+# Query-parameter types: enum dropdown in /docs, lenient parsing at runtime.
+Flag = Annotated[Literal["true", "false"] | None, BeforeValidator(_true_only)]
+DefaultOnFlag = Annotated[Literal["true", "false"] | None, BeforeValidator(_unless_false)]
+
+
+def _flag(value, cfg, config_attr: str) -> bool:
+    """Explicit query value wins; otherwise the .lyrica.config default (if any)."""
+    if value is not None:
+        return _as_bool(value)
+    return bool(getattr(cfg, config_attr, False)) if cfg is not None else False
+
+
+_MAX_SEQUENCE_PROVIDERS = 6
+
+
+def _clean_sequence(raw: str | None) -> str | None:
+    """Canonicalise a client ``sequence`` so it cannot fragment the cache.
+
+    Resolves names/ids exactly like the controller, drops unknown tokens and
+    duplicates, caps the length, and returns ``None`` when the result is the
+    default order. Otherwise ``sequence=junk1`` and ``sequence=junk2`` would
+    behave like the default but get their own cache entries and upstream calls.
+    """
+    if not raw:
+        return None
+    from src.fetch_controller import _SOURCE_ORDER, _normalize_sequence
+    from src.sources import ALL_FETCHERS
+
+    resolved = _normalize_sequence(raw)
+    if resolved == [name for name in _SOURCE_ORDER if name in ALL_FETCHERS]:
+        return None
+    return ",".join(resolved[:_MAX_SEQUENCE_PROVIDERS])
+
+
+def _lower_or_none(value):
+    """Tolerate case/whitespace in enum-style query values (``tier=Word``)."""
+    if isinstance(value, str):
+        value = value.strip().lower()
+        return value or None
+    return value
+
+
+def _json_bytes(obj) -> bytes:
+    return dumps_bytes(obj)
+
+
+def _etag_response(
+    request: Request,
+    body,
+    cache_label: str,
+    cache_tier: str | None = None,
+    etag: str | None = None,
+) -> Response:
+    """Return a JSON response with precomputed ETag, X-Cache, X-Cache-Tier, and 304 support."""
+    body_bytes = body.encode("utf-8") if isinstance(body, str) else body
+    if etag is None:
+        etag = '"' + hashlib.sha256(body_bytes).hexdigest()[:32] + '"'
+    inm = request.headers.get("if-none-match", "")
+    candidates = {part.strip() for part in inm.split(",") if part.strip()}
+    headers = {
+        "ETag": etag,
+        "X-Cache": cache_label,
+        "Cache-Control": "public, max-age=3600",
+    }
+    if cache_tier:
+        headers["X-Cache-Tier"] = cache_tier
+    if "*" in candidates or etag in candidates:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body_bytes, media_type="application/json", headers=headers)
+
+
+def _load_config():
+    try:
+        from src.user_config import get_user_config
+
+        return get_user_config()
+    except Exception as exc:  # pragma: no cover - config is best-effort
+        logger.warning("could not load user config: %s", exc)
+        return None
+
+
+def _tier_from_config(cfg) -> str:
+    ts = bool(getattr(cfg, "default_timestamps", False))
+    wl = bool(getattr(cfg, "default_word", False))
+    sy = bool(getattr(cfg, "default_syllabus", False))
+    if ts and sy:
+        return "syllable"
+    if ts and wl:
+        return "word"
+    if ts:
+        return "line"
+    return "plain"
+
+
+_LYRICS_RESPONSES = {
+    400: {"description": "Missing/oversized artist or song, bad tier or bad duration."},
+    404: {"description": "No provider had the song (`not_found` / `no_match` / `tier_unavailable`)."},
+    503: {"description": "All providers unavailable, or AI not configured for translate/romanize."},
+}
+
+
+# ``/lyrics`` and ``/lyrics/`` are kept as hidden aliases of ``/v2/lyrics`` so
+# existing clients keep working while /docs lists the endpoint once.
+@router.get(
+    "/v2/lyrics",
+    tags=["Lyrics"],
+    summary="Fetch lyrics",
+    responses=_LYRICS_RESPONSES,
+    dependencies=[Depends(rate_limit)],
+)
+@router.get("/lyrics", include_in_schema=False, dependencies=[Depends(rate_limit)])
+@router.get("/lyrics/", include_in_schema=False, dependencies=[Depends(rate_limit)])
+async def v2_lyrics(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    artist: str = Query(..., description="Artist name.", examples=["The Beatles"]),
+    song: str = Query(..., description="Song title.", examples=["Imagine"]),
+    tier: Annotated[
+        Literal["plain", "line", "word", "syllable"] | None,
+        BeforeValidator(_lower_or_none),  # keep accepting `TIER=Line`
+        Query(description="Sync level wanted. Default `line`. Overrides the legacy flags below."),
+    ] = None,
+    allow_lower: Annotated[
+        DefaultOnFlag,
+        Query(description="If the requested tier is unavailable, return the best lower tier instead of 404."),
+    ] = "true",
+    lite: Annotated[Flag, Query(description="Compact payload (drops src/artist/title/dur).")] = None,
+    fields: str | None = Query(None, description="Comma-separated response fields to keep (`v` and `tier` always stay)."),
+    translate: Annotated[Flag, Query(description="Translate lyrics (needs a Groq key).")] = None,
+    romanize: Annotated[Flag, Query(description="Romanize lyrics (needs a Groq key).")] = None,
+    lang: str | None = Query(None, description="Target language for translate/romanize (e.g. `en`, `hindi`)."),
+    language: str | None = Query(None, description="Alias of `lang`."),
+    fast: Annotated[Flag, Query(description="Query providers in parallel (lower latency, more quota).")] = None,
+    duration: str | None = Query(None, description="Expected track length in seconds, used to reject wrong versions."),
+    sequence: str | None = Query(
+        None, description="Provider order: comma-separated names or ids, e.g. `lrclib,netease` or `2,4`."
+    ),
+    config: Annotated[Flag, Query(description="Inherit unset options from the server's `.lyrica.config`.")] = None,
+    timestamps: Annotated[Flag, Query(description="Legacy v1 flag: line sync. Ignored when `tier` is set.")] = None,
+    word: Annotated[Flag, Query(description="Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set.")] = None,
+    syllabus: Annotated[Flag, Query(description="Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set.")] = None,
+):
+    """Lyrics in the lean v2 format (also served at the legacy `/lyrics` and `/lyrics/`).
+
+    `tier` picks the sync level: `plain` < `line` < `word` < `syllable`.
+    Add `config=true` to inherit defaults from `.lyrica.config`.
+    """
+    config_mode = _as_bool(config)
+    cfg = _load_config() if config_mode else None
+
+    raw_artist = artist
+    raw_song = song
+    artist = _sanitize_text(raw_artist)
+    song = _sanitize_text(raw_song)
+    if len(raw_artist.strip()) > _MAX_TEXT_LEN or len(raw_song.strip()) > _MAX_TEXT_LEN:
+        return JSONResponse(
+            {"status": "error", "error": {
+                "message": f"artist and song must each be at most {_MAX_TEXT_LEN} characters",
+                "timestamp": datetime.now(timezone.utc).isoformat()}},
+            status_code=400,
+        )
+    if not artist or not song:
+        return JSONResponse({"err": "missing_artist_or_song"}, status_code=400)
+
+    # Precedence: explicit tier > legacy v1 flags > .lyrica.config > "line".
+    tier_raw = tier
+    if tier_raw is None and any(flag is not None for flag in (timestamps, word, syllabus)):
+        legacy_word, legacy_syllabus = _as_bool(word), _as_bool(syllabus)
+        legacy_ts = _as_bool(timestamps) if timestamps is not None else (legacy_word or legacy_syllabus)
+        tier_raw = requested_tier(legacy_ts, legacy_word, legacy_syllabus)
+    if tier_raw is None and cfg is not None:
+        tier_raw = _tier_from_config(cfg)
+    tier = normalize_tier(tier_raw if tier_raw is not None else "line")
+    if tier is None:
+        return JSONResponse({"err": "bad_tier", "allowed": list(TIERS)}, status_code=400)
+
+    lite_mode = _as_bool(lite)
+    allow_lower_tier = (allow_lower or "true") != "false"
+    raw_fields = {part.strip() for part in (fields or "").split(",") if part.strip()}
+    if raw_fields:
+        if raw_fields - VALID_LEAN_FIELDS:
+            return JSONResponse(
+                {"err": "bad_fields", "allowed": sorted(VALID_LEAN_FIELDS)},
+                status_code=400,
+            )
+        fields_set = raw_fields
+    else:
+        fields_set = None
+    do_translate = _flag(translate, cfg, "default_translate")
+    do_romanize = _flag(romanize, cfg, "default_romanize")
+    lang_default = getattr(cfg, "default_language", "en") if cfg else "en"
+    raw_lang = _sanitize_text(lang or language or lang_default, 40).lower() or "en"
+    target_language = normalize_language(raw_lang)
+    if target_language is None:
+        return JSONResponse(
+            {"err": "bad_language", "allowed": sorted(set(SUPPORTED_LANGUAGES.values()))},
+            status_code=400,
+        )
+    fast_mode = _flag(fast, cfg, "default_fast")
+    sequence_value = _clean_sequence(_sanitize_text(sequence or "", 120))
+
+    timestamps = tier != "plain"
+    word_level = tier in ("word", "syllable")
+    syllabus_level = tier == "syllable"
+    try:
+        expected_duration_ms = parse_duration_ms(duration)
+    except ValueError:
+        return JSONResponse({"err": "bad_duration"}, status_code=400)
+
+    view_key = make_view_cache_key(
+        artist,
+        song,
+        timestamps=timestamps,
+        mood=False,
+        metadata=False,
+        translate=do_translate,
+        romanize=do_romanize,
+        language=target_language,
+        word_level=word_level,
+        syllabus=syllabus_level,
+        sequence=sequence_value,
+        duration_ms=expected_duration_ms,
+        extra={
+            "v2": 1,
+            "tier": tier,
+            "lite": lite_mode,
+            "fields": sorted(fields_set) if fields_set else [],
+        },
+    )
+    try:
+        from src.engines import trending_engine
+        country_hdr = (request.headers.get("cf-ipcountry") or "US").strip().upper()
+        country_code = country_hdr if len(country_hdr) == 2 and country_hdr.isalpha() else "US"
+        trending_engine.record_user_query(_client_key(request), f"{artist} - {song}", country_code)
+    except Exception:
+        pass
+
+    view_hit = await load_view_async(view_key)
+    if view_hit:
+        from src.core.verifier import DURATION_TOLERANCE_MS
+
+        body_bytes, hit_etag, hit_tier, hit_dur, is_stale = view_hit
+        dur_ok = (
+            not expected_duration_ms
+            or not hit_dur
+            or abs(int(hit_dur) - int(expected_duration_ms)) <= DURATION_TOLERANCE_MS
+        )
+        if dur_ok:
+            if is_stale:
+                async def _swr_refresh() -> None:
+                    from src.lyrics_core import _bg_refresh_sem
+                    from src.core.singleflight import singleflight as _sf
+                    sem = _bg_refresh_sem()
+                    if sem.locked():
+                        return
+                    async with sem:
+                        async with _sf.run_async(f"swr:{view_key}", timeout=70.0) as leader:
+                            if not leader:
+                                return
+                            try:
+                                r_res, _rt, _rk, r_meta = await _get_raw_lyrics_async(
+                                    artist, song, timestamps=timestamps, pass_param=False,
+                                    sequence=sequence_value, fast_mode=fast_mode, fast_timeout=20,
+                                    word_level=word_level, syllabus=syllabus_level,
+                                    expected_duration_ms=expected_duration_ms, allow_lower=allow_lower_tier,
+                                )
+                                if r_res is not None:
+                                    r_actual = detect_tier(r_res)
+                                    r_der = derive_view(r_res, tier)
+                                    r_eff = tier if tier_rank(tier) <= tier_rank(r_actual) else r_actual
+                                    r_tr = r_rom = None
+                                    if (do_translate or do_romanize) and get_key_manager().has_keys:
+                                        r_tr, r_rom = await _run_ai_lines_async(
+                                            r_der.get("data", r_der), do_translate, do_romanize, target_language
+                                        )
+                                    r_pay = to_lean(r_der, r_eff, lite=lite_mode, fields=fields_set)
+                                    if r_tr and (not fields_set or "tr" in fields_set):
+                                        r_pay["tr"] = r_tr
+                                    if r_rom and (not fields_set or "rom" in fields_set):
+                                        r_pay["rom"] = r_rom
+                                    if _view_is_cacheable(tier, r_actual, r_meta):
+                                        await save_view_async(view_key, r_pay, dumps_bytes(r_pay))
+                            except Exception as exc:
+                                logger.debug("SWR refresh failed for %r - %r: %s", artist, song, exc)
+
+                try:
+                    asyncio.get_running_loop().create_task(_swr_refresh())
+                except RuntimeError:
+                    pass
+            return _etag_response(
+                request,
+                body_bytes,
+                cache_label="STALE" if is_stale else "HIT",
+                cache_tier=hit_tier,
+                etag=hit_etag,
+            )
+
+    lookup_sem = _get_lookup_semaphore()
+    if lookup_sem.locked():
+        return JSONResponse(
+            {"err": "busy", "status": "error", "error": {"message": "Server busy, too many concurrent lookups"}},
+            status_code=503,
+            headers={"Retry-After": "5"},
+        )
+
+    async with lookup_sem:
+        try:
+            raw_result, _raw_tier, _raw_key, raw_meta = await _get_raw_lyrics_async(
+                artist,
+                song,
+                timestamps=timestamps,
+                pass_param=False,
+                sequence=sequence_value,
+                fast_mode=fast_mode,
+                fast_timeout=20,
+                word_level=word_level,
+                syllabus=syllabus_level,
+                expected_duration_ms=expected_duration_ms,
+                allow_lower=allow_lower_tier,
+                background_tasks=background_tasks,
+            )
+        except TimeoutError:
+            return JSONResponse({"err": "timeout"}, status_code=504)
+        except Exception as exc:
+            logger.error("v2 fetch failed for %r - %r: %s", artist, song, exc)
+            return JSONResponse({"err": "internal"}, status_code=500)
+
+        if raw_result is None:
+            outcome = raw_meta.get("outcome")
+            if outcome == "not_found":
+                return JSONResponse({"err": "not_found"}, status_code=404)
+            if outcome == "rejected":
+                return JSONResponse({"err": "no_match"}, status_code=404)
+            return JSONResponse({"err": "upstream_unavailable"}, status_code=503)
+
+        actual = detect_tier(raw_result)
+        if tier_rank(actual) < tier_rank(tier) and not allow_lower_tier:
+            return JSONResponse({"err": "tier_unavailable", "tier": actual}, status_code=404)
+
+        derived = derive_view(raw_result, tier)
+        effective_tier = tier if tier_rank(tier) <= tier_rank(actual) else actual
+
+        translated = romanized = None
+        if do_translate or do_romanize:
+            if not get_key_manager().has_keys:
+                return JSONResponse({"err": "ai_unavailable"}, status_code=503)
+            try:
+                translated, romanized = await _run_ai_lines_async(
+                    derived.get("data", derived),
+                    do_translate,
+                    do_romanize,
+                    target_language,
+                )
+            except TimeoutError:
+                return JSONResponse({"err": "timeout"}, status_code=504)
+            except Exception as exc:
+                logger.error("v2 AI processing failed for %r - %r: %s", artist, song, exc)
+                return JSONResponse({"err": "ai_failed"}, status_code=502)
+
+    payload = to_lean(derived, effective_tier, lite=lite_mode, fields=fields_set)
+    if translated and (not fields_set or "tr" in fields_set):
+        payload["tr"] = translated
+    if romanized and (not fields_set or "rom" in fields_set):
+        payload["rom"] = romanized
+
+    body_bytes = _json_bytes(payload)
+    if _view_is_cacheable(tier, actual, raw_meta):
+        try:
+            await save_view_async(view_key, payload, body_bytes)
+        except Exception as exc:
+            logger.warning("v2 view cache save failed: %s", exc)
+
+    return _etag_response(request, body_bytes, cache_label="MISS", cache_tier=effective_tier)

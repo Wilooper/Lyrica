@@ -1,0 +1,23 @@
+{
+  "case": "health_liveness",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "healthy",
+        "version": "2.0.0b1",
+        "service": "Lyrica",
+        "mode": "development",
+        "uptime_seconds": 0.4,
+        "timestamp": "2026-12-14T16:46:06.690733+00:00"
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

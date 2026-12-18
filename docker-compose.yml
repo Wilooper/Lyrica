@@ -2,19 +2,13 @@
 # Lyrica — Production Docker Compose
 #
 # Usage:
-#   docker compose up -d              # Start everything
-#   docker compose logs -f lyrica     # Follow logs
-#   docker compose down               # Stop everything
-#   docker compose up -d --build      # Rebuild and restart
-#
-# This compose file sets up:
-#   1. Lyrica API server (production-hardened Gunicorn)
-#   2. Redis (L2 cache + rate limit backend)
-#   3. Persistent volumes for cache and Redis data
+#   docker compose up -d                    # Single-container (SQLite + L1 + L3)
+#   docker compose --profile redis up -d    # Include Redis (L2 distributed cache)
+#   docker compose logs -f lyrica           # Follow logs
+#   docker compose down                     # Stop everything
 # ============================================================
 
 services:
-  # ── Lyrica API ──────────────────────────────────────────────
   lyrica:
     build:
       context: .
@@ -23,45 +17,23 @@ services:
     restart: unless-stopped
     ports:
       - "${PORT:-7860}:7860"
-    env_file:
-      - .env
     environment:
-      # Override env vars for production container
       LYRICA_ENV: production
       PORT: "7860"
       LOG_LEVEL: "${LOG_LEVEL:-WARNING}"
-      # Redis — connect to the sidecar Redis container
-      REDIS_URL: "redis://redis:6379/0"
-      RATE_LIMIT_STORAGE_URI: "redis://redis:6379/1"
-      # Aggressive caching (7 days — lyrics rarely change)
+      LYRICA_PROFILE: "${LYRICA_PROFILE:-balanced}"
+      LYRICA_DATA_DIR: /data
+      REDIS_URL: "${REDIS_URL:-}"
       CACHE_TTL: "${CACHE_TTL:-604800}"
-      CACHE_DIR: /app/cache_data
-      # Concurrency tuning
-      WEB_CONCURRENCY: "${WEB_CONCURRENCY:-4}"
-      GUNICORN_WORKER_CLASS: "${GUNICORN_WORKER_CLASS:-gthread}"
-      GUNICORN_THREADS: "${GUNICORN_THREADS:-16}"
-      # Trust one reverse-proxy hop so rate limiting uses the real client IP.
       TRUST_PROXY: "${TRUST_PROXY:-1}"
     volumes:
-      # Persist disk cache across container restarts
-      - lyrica-cache:/app/cache_data
-    depends_on:
-      redis:
-        condition: service_healthy
+      - lyrica-data:/data
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:7860/health"]
       interval: 30s
       timeout: 10s
       start_period: 15s
       retries: 3
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: "2.0"
-        reservations:
-          memory: 256M
-          cpus: "0.5"
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -71,15 +43,15 @@ services:
     networks:
       - lyrica-net
 
-  # ── Redis (L2 Cache + Rate Limiting) ────────────────────────
   redis:
     image: redis:7-alpine
     container_name: lyrica-redis
+    profiles: ["redis"]
     restart: unless-stopped
     command: >
       redis-server
       --maxmemory 256mb
-      --maxmemory-policy allkeys-lru
+      --maxmemory-policy volatile-lru
       --appendonly yes
       --appendfsync everysec
       --save 900 1
@@ -92,27 +64,15 @@ services:
       - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 3
-    deploy:
-      resources:
-        limits:
-          memory: 300M
-          cpus: "0.5"
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp:size=10M
     networks:
       - lyrica-net
 
 volumes:
-  lyrica-cache:
-    driver: local
+  lyrica-data:
   redis-data:
-    driver: local
 
 networks:
   lyrica-net:

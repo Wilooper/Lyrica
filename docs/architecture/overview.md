@@ -1,116 +1,124 @@
 # Architecture Overview
 
-This document provides a technical deep dive into Lyrica's system design, concurrency model, and request lifecycles.
+This document is a system-design guide to how Lyrica works internally. If you are a student studying backend engineering, pay attention to **why** each layer exists: how an async web server coordinates blocking/threadpool work, prevents cache stampedes, isolates failing external APIs, and defends itself against slow or malicious inputs.
 
 ---
 
-## High-Level System Architecture
+## 1. High-Level System Architecture
+
+Lyrica is built on **FastAPI + Uvicorn (ASGI)** (`src/asgi.py`), organized into five distinct layers:
 
 ```mermaid
 graph TD
-    Client([HTTP Client / SDK / Frontend])
+    Client([HTTP Client / Browser])
 
-    subgraph Server["Lyrica Application Layer (Flask + Gevent / Gthread)"]
-        Router["REST Router (src/router.py)"]
-        AsyncBridge["Async-Sync Bridge (run_async)"]
-        Limiter["Rate Limiter (Flask-Limiter)"]
-        Security["Security Headers & CORS"]
-        ProxyMgr["Proxy Pool Manager (src/proxy_manager.py)"]
-        UserCfg["User Config (.lyrica.config)"]
+    subgraph Edge["1. Edge & Middleware Layer (src/asgi.py, src/api/deps.py)"]
+        ReqID["Request-ID + Security Headers"]
+        Limiter["Sliding-Window Rate Limiter<br/>(Trusted-Proxy XFF + Bounded Buckets)"]
+        AdminGuard["Admin Auth + Brute-Force Lockout"]
     end
 
-    subgraph Caching["Multi-Tier Caching System (src/cache.py)"]
-        L1["L1: In-Memory LRU Cache (Capacity: 5000 in prod)"]
-        L2["L2: Redis Distributed Cache (REDIS_URL)"]
-        L3["L3: Persistent Disk JSON Cache (cache_data/)"]
+    subgraph Routes["2. API Routers (src/api/*)"]
+        LyricsRoute["/v2/lyrics, /lyrics"]
+        MetaRoute["/health, /health/ready, /v2/capabilities, /v2/health"]
+        CatalogRoute["/trending, /analytics/*, /suggestion, /api/jiosaavn/*"]
+        AdminRoute["/cache/*, /v2/proxy/*, /config/*"]
     end
 
-    subgraph Controller["Fetch & Processing Engine"]
-        FetchCtrl["Fetch Controller (src/fetch_controller.py)"]
-        Pool["HTTPX Async Connection Pool (max_connections=200)"]
-        GroqMgr["Groq Key Manager & Processor (src/groq_processor.py)"]
-        Sentiment["Sentiment & Word Analyzer (src/sentiment_analyzer.py)"]
-        MetadataEng["Async Metadata Aggregator (src/metadata_extractor.py)"]
+    subgraph Concurrency["3. Concurrency & Coalescing (src/api/lyrics.py, src/lyrics_core.py)"]
+        Sem["Lookup Semaphore (503 fast-fail)"]
+        SF["Singleflight (1 upstream fetch per song)"]
+        NegCache["Negative Cache (avoid repeat misses)"]
     end
 
-    subgraph Providers["Lyrics Providers (7 Available)"]
-        P1["LRCLIB"]
-        P2["Lrcmux (Musixmatch)"]
-        P3["Genius (Depth-tracking)"]
-        P4["Apple Music (Syllable & Word, token)"]
-        P5["YouTube Music (temporarily disabled)"]
-        P6["NetEase"]
-        P7["Megalobiz"]
-        P8["Musixmatch (token)"]
+    subgraph Cache["4. Multi-Tier Cache (src/cache.py, src/core/tiers.py)"]
+        L1["L1: In-Memory Bounded LRU"]
+        L2["L2: Redis (optional, shared)"]
+        L3["L3: Bounded Disk JSON (periodic sweep)"]
     end
 
-    Client --> Router
-    Router --> Security
-    Router --> Limiter
-    Router --> AsyncBridge
-    AsyncBridge --> Caching
-    Caching -- Hit --> Router
-    Caching -- Miss --> FetchCtrl
+    subgraph Engine["5. Fetch, Verify & Enrich"]
+        Ctrl["Fetch Controller (src/fetch_controller.py)"]
+        Breakers["Per-Provider Circuit Breakers & Quotas (src/core/providers.py)"]
+        Pool["Per-Loop httpx.AsyncClient Pool (src/sources/base_fetcher.py)"]
+        Verifier["Confidence Verifier (src/core/verifier.py)"]
+        TTML["Linear TTML / LRC Parsers (src/core/ttml.py)"]
+        Groq["Groq LLM Translator (src/groq_processor.py)"]
+    end
 
-    FetchCtrl --> Pool
-    Pool --> Providers
-    FetchCtrl --> GroqMgr
-    FetchCtrl --> Sentiment
-    FetchCtrl --> MetadataEng
-    FetchCtrl --> Caching
+    Client --> ReqID --> Limiter --> Routes
+    LyricsRoute --> Cache
+    Cache -- Hit --> Client
+    Cache -- Miss --> Sem --> SF --> NegCache --> Ctrl
+    Ctrl --> Breakers --> Pool --> Verifier --> TTML
+    Ctrl --> Groq
+    Ctrl --> Cache
 ```
 
 ---
 
-## Request Lifecycle Sequence
+## 2. Request Lifecycle (Step by Step)
 
-The following sequence illustrates what happens when a client requests synchronized, translated lyrics:
+When a client requests `GET /v2/lyrics?artist=Coldplay&song=Yellow&tier=word&translate=true&lang=es`:
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Client
-    participant Router as REST Router
-    participant Cache as Multi-Tier Cache
-    participant Controller as Fetch Controller
-    participant Provider as Lyrics Sources
-    participant Groq as Groq LLM API
+    participant ASGI as FastAPI + Middleware
+    participant Cache as View & Raw Cache
+    participant Sem as Lookup Semaphore
+    participant SF as Singleflight
+    participant Ctrl as Fetch Controller
+    participant LLM as Groq LLM
 
-    Client->>Router: GET /lyrics/?artist=...&song=...&timestamps=true&translate=true
-    Router->>Cache: Lookup SHA-256 Key (v5)
-    alt Cache Hit (L1 / L2 / L3)
-        Cache-->>Router: Return Cached Envelope (0.003ms)
-        Router-->>Client: 200 OK (Instant Response)
-    else Cache Miss
-        Router->>Controller: Initiate Fetch (timestamps=True)
-        Controller->>Provider: Query Sources according to Fallback / Fast mode
-        Provider-->>Controller: Return Synchronized Lyrics
-        opt Translation Requested (translate=True)
-            Controller->>Groq: Request Neural Translation via Groq API
-            Groq-->>Controller: Return Translated Lyrics
+    Client->>ASGI: GET /v2/lyrics?...
+    ASGI->>ASGI: Rate limit + validate artist, song, tier, fields, lang
+    ASGI->>Cache: Lookup view_key (L1 -> L3 Disk -> L2 Redis)
+    alt View Cache Hit
+        Cache-->>ASGI: Pre-serialized JSON bytes
+        ASGI-->>Client: 200 OK (or 304 Not Modified via ETag)
+    else View Cache Miss
+        ASGI->>Sem: Try acquire slot (non-blocking)
+        alt Server Saturated
+            Sem-->>Client: 503 busy (Retry-After: 5)
+        else Slot Acquired
+            ASGI->>SF: Join or lead singleflight(raw_key)
+            SF->>Ctrl: Query providers (with circuit breakers)
+            Ctrl-->>SF: Verified raw lyrics (cached at richest tier)
+            opt translate=true or romanize=true
+                ASGI->>LLM: Translate/romanize lines (cached in translation_cache)
+                LLM-->>ASGI: Aligned lines
+            end
+            ASGI->>Cache: Save rendered view_key
+            ASGI-->>Client: 200 OK + ETag + X-Cache: MISS
         end
-        Controller->>Cache: Save Envelope into L1 Memory, L2 Redis, and L3 Disk
-        Controller-->>Router: Assembled Result
-        Router-->>Client: 200 OK JSON Response
     end
 ```
 
 ---
 
-## Core Components
+## 3. Key Architectural Patterns (Study Notes)
 
-### 1. Flask App Factory (`src/app.py`)
-- Initializes Flask with CORS, gzip compression via `Flask-Compress`, and Flask-Limiter.
-- Detects `LYRICA_ENV=production`:
-    - Enforces HSTS, CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`.
-    - Adjusts default rate limits (e.g. 60 RPM).
-    - Seeds the proxy pool from `PROXY_URL`.
+### A. Keeping Health Probes Non-Blocking (`async` vs. Threadpool)
+- FastAPI runs `async def` routes directly on the **event loop**, while sync `def` routes and `run_in_threadpool(...)` calls run on AnyIO's **worker threadpool** (default 40 threads).
+- If 40+ slow upstream lookups or 120-second LLM translations fill the threadpool, any synchronous `/health` handler would queue behind them and cause container orchestrators (Docker/Kubernetes) to restart a healthy process.
+- **Solution**: Both `/health` and `/health/ready` in `src/api/meta.py` are `async def` (with `/health` performing zero I/O), and cache-miss lyric lookups in `src/api/lyrics.py` are bounded by a `threading.Semaphore` (`_MAX_CONCURRENT_LOOKUPS = 30`) that immediately returns `503` when full, leaving threadpool headroom for other routes.
 
-### 2. Async-to-Sync Bridge (`run_async()` in `src/router.py`)
-Flask routes run synchronously in worker threads, while provider integrations and metadata extractors use `httpx.AsyncClient` with `asyncio.gather` for non-blocking I/O. The `run_async()` bridge manages event loops cleanly with `nest_asyncio` and timeouts.
+### B. Protecting the Event Loop & Threads from Poisoned Inputs (ReDoS)
+- Python's `re` engine executes on the CPU while holding the **GIL** (Global Interpreter Lock). A backtracking regex (such as `<p\b([^>]*)>(.*?)</p>` on 300 KB of unterminated `<p ` tags) has $O(n^2)$ worst-case complexity and can freeze all Python threads for tens of seconds.
+- **Solution**:
+  1. `src/core/ttml.py` uses `html.parser.HTMLParser` (a single-pass $O(n)$ state machine) plus a 512 KiB size cap.
+  2. `src/sources/base_fetcher.py` caps `parse_lrc` at 512 KiB.
+  3. `src/core/normalizer.py` and `src/validator.py` cap string normalization inputs at 512 characters.
+  4. `src/sources/genius_fetcher.py` uses non-backtracking character classes (`[^<>]*`) and bounds tail regexes.
 
-### 3. Shared HTTP Connection Pool (`src/sources/base_fetcher.py`)
-All fetchers inherit from `BaseFetcher` and utilize a centralized, thread-safe `httpx.AsyncClient` with connection pooling (`max_connections=200`, `max_keepalive_connections=50`). This prevents socket exhaustion during high concurrent request bursts.
+### C. Connection Pooling & Resource Cleanup
+- `src/sources/base_fetcher.py` maintains one `httpx.AsyncClient` per event loop (`WeakKeyDictionary[AbstractEventLoop, AsyncClient]`, up to `max_connections=200`).
+- When a temporary worker loop finishes in `src/lyrics_core.py` (`_run_coro_in_new_thread`), `close_loop_http_client(loop)` closes its `AsyncClient` via `aclose()` **before** `loop.close()` so sockets never leak.
+- Similarly, `src/groq_processor.py` uses `async with AsyncGroq(...) as client:` so each Groq SDK HTTP pool is closed cleanly after use.
 
-### 4. Fetch Controller (`src/fetch_controller.py`)
-Orchestrates provider execution order, handles the intelligent multi-sync degradation hierarchy (syllable → word → line → plain), and supports both sequential fallback and parallel (`fast=true`) modes.
+### D. Security Boundaries
+- **Trusted-Proxy Rate Limiting** (`src/api/deps.py`): `X-Forwarded-For` is only read when the TCP peer is inside `TRUSTED_PROXIES`. Keys are validated as IP addresses and capped at 64 characters, and stale buckets are periodically evicted.
+- **Admin Auth Hardening** (`src/api/admin.py`): `?key=` URL query authentication is disabled (preventing secret leakage in Uvicorn access logs); only `Authorization: Bearer` or `X-ADMIN-KEY` headers are accepted, protected by a per-client `429` brute-force lockout.
+- **LLM Cost Control** (`src/groq_processor.py`): `lang` is validated against `SUPPORTED_LANGUAGES` so arbitrary prompt-like strings cannot bypass the translation cache and burn Groq tokens.

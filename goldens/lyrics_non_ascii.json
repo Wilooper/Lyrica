@@ -1,0 +1,29 @@
+{
+  "case": "lyrics_non_ascii",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "src": "lrclib",
+        "tier": "line",
+        "artist": "아이유",
+        "title": "좋은 날",
+        "dur": 231000,
+        "lines": [
+          [
+            12000,
+            "어쩜 이렇게 하늘은 더 파란 건지"
+          ]
+        ]
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

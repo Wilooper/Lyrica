@@ -1,0 +1,17 @@
+{
+  "case": "trailing_slash_redirect",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T10:41:07Z",
+  "responses": [
+    {
+      "status": 308,
+      "headers": {
+        "content-type": "text/html",
+        "location": "/lyrics/?artist=a&song=b"
+      },
+      "kind": "text",
+      "body": "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"http://127.0.0.1:5001/lyrics/?artist=a&amp;song=b\">http://127.0.0.1:5001/lyrics/?artist=a&amp;song=b</a>. If not, click the link.\n",
+      "ascii_escaped": false
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+"""
+src/sources/genie_fetcher.py
+
+Genie fetcher (Korean, plain lyrics).
+
+  Search: GET https://www.genie.co.kr/search/searchSong?query=   (HTML rows)
+  Lyrics: GET https://www.genie.co.kr/detail/songInfo?xgnm={id}  (<pre id="pLyrics">)
+
+Self-contained: uses the shared pooled HTTP client, no external service layer.
+"""
+
+from __future__ import annotations
+
+import html as _html
+import logging
+import re
+
+from .base_fetcher import BaseFetcher, build_result, get_http_client
+
+logger = logging.getLogger("genie_fetcher")
+
+_SEARCH_URL = "https://www.genie.co.kr/search/searchSong"
+_SONGINFO_URL = "https://www.genie.co.kr/detail/songInfo?xgnm={id}"
+_MAX_CANDIDATES = 3
+_MAX_RESULTS = 5
+
+_ROW_RE = re.compile(r'<tr class="list" songid="(\d+)">(.*?)</tr>', re.S)
+_TITLE_RE = re.compile(r'class="title ellipsis"[^>]*title="([^"]*)"', re.S)
+_ARTIST_RE = re.compile(r'class="artist ellipsis"[^>]*>(.*?)</a>', re.S)
+_PRE_RE = re.compile(r'<pre id="pLyrics">(.*?)</pre>', re.S)
+_P_RE = re.compile(r'<p>(.*?)</p>', re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"[ \t]+", " ", _html.unescape(_TAG_RE.sub("", text or ""))).strip()
+
+
+class GenieFetcher(BaseFetcher):
+    source_name = "genie"
+    tiers = ('plain',)  # best-first native sync tiers (S=syllable W=word L=line P=plain)
+    regions = ("KR",)
+    scripts = ("hangul",)
+
+    async def _search(self, client, artist: str, song: str) -> list[dict]:
+        resp = await client.get(_SEARCH_URL, params={"query": f"{song} {artist}".strip()})
+        if resp.status_code != 200:
+            return []
+        out: list[dict] = []
+        for sid, row in _ROW_RE.findall(resp.text):
+            title_m = _TITLE_RE.search(row)
+            artist_m = _ARTIST_RE.search(row)
+            out.append({
+                "id": sid,
+                "title": _clean(title_m.group(1)) if title_m else "",
+                "artist": _clean(artist_m.group(1)) if artist_m else "",
+            })
+            if len(out) >= _MAX_RESULTS:
+                break
+        return out
+
+    async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
+        """Fetch plain lyrics for ``artist`` - ``song`` from Genie."""
+        client = get_http_client()
+        logger.info("[genie_fetcher] searching: %s - %s", artist, song)
+
+        for cand in (await self._search(client, artist, song))[:_MAX_CANDIDATES]:
+            resp = await self.http_get(_SONGINFO_URL.format(id=cand["id"]), allow_404=True)
+            if resp.status_code == 404:
+                continue
+            pre = _PRE_RE.search(resp.text)
+            if not pre:
+                continue
+            paragraphs = _P_RE.findall(pre.group(1))
+            text = (
+                "\n".join(_clean(p) for p in paragraphs if _clean(p))
+                if paragraphs else _clean(pre.group(1))
+            ).strip()
+            if not text:
+                continue
+            return build_result(
+                source="genie", artist=artist, title=song,
+                lyrics=text, has_timestamps=False,
+                song_id=cand["id"], strategy="candidate_dom",
+            )
+        return None

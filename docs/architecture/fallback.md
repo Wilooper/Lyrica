@@ -1,74 +1,60 @@
-# Provider Fallback & Sync Degradation
+# Provider Fallback, Verification & Resilience
 
-Lyrica features an intelligent provider selection and synchronization-level degradation hierarchy. This guarantees that your application always receives the highest quality lyrics and timestamps available without failing abruptly.
+Lyrica aggregates lyrics from unreliable, rate-limited third-party sources. This document explains how `src/fetch_controller.py`, `src/core/providers.py`, and `src/core/verifier.py` work together to return accurate lyrics fast while isolating failing providers.
 
 ---
 
-## Multi-Sync-Level Fallback Hierarchy
+## 1. Sync-Tier Fallback Hierarchy
 
-When a client requests granular timing (such as syllable-level or word-level sync), not every song in every catalog will have per-word or per-syllable annotations. Rather than returning an error, Lyrica gracefully degrades down the sync ladder:
+Lyrics synchronization has four quality levels (`src/core/tiers.py`):
+
+$$\text{plain} < \text{line} < \text{word} < \text{syllable}$$
+
+When a client requests a higher tier (e.g. `tier=word`), Lyrica routes the request only to providers capable of that tier. If none can satisfy it:
+- With `allow_lower=true` (the default), Lyrica gracefully returns the best lower tier available.
+- With `allow_lower=false`, Lyrica returns `404 tier_unavailable`.
 
 ```mermaid
 graph TD
-    Request["Request: timestamps=true & word/syllabus"] --> Phase1{"Phase 1: Syllable Phase<br/>(Apple Music)"}
-
-    Phase1 -- Found --> Done1["Return Syllable-Level Sync<br/>(sync_level: 'syllable')"]
-    Phase1 -- Not Found --> Phase2{"Phase 2: Word Phase<br/>(Lrcmux & Apple Music)"}
-
-    Phase2 -- Found --> Done2["Return Word-Level Sync<br/>(sync_level: 'word')"]
-    Phase2 -- Not Found --> Lower{"Lower tier allowed?"}
-
-    Lower -- Yes --> Done3["Return best Lrcmux/Apple result<br/>or a richer cached entry"]
+    Req["Request: tier=syllable or word"] --> P1{"Syllable-Capable Providers<br/>(Apple Music)"}
+    P1 -- Found --> R1["Return Syllable Sync"]
+    P1 -- Miss --> P2{"Word-Capable Providers<br/>(Lrcmux, Apple Music, Better Lyrics, Unison, ...)"}
+    P2 -- Found --> R2["Return Word Sync"]
+    P2 -- Miss --> Lower{"allow_lower=true?"}
+    Lower -- Yes --> R3["Return best lower tier (line / plain)"]
     Lower -- No --> Err["404 tier_unavailable"]
 ```
 
-Normal `timestamps=true` requests use the line phase (LRCLIB, Lrcmux, NetEase, Megalobiz, and Musixmatch when configured). If no synchronized lines exist, the controller returns the best plain-text result from the same chain. Word and syllable requests do **not** fan out to line-only providers.
+---
+
+## 2. Execution Modes: Sequential, Fast, and Strict
+
+| Mode | Query Flag | Behavior | Trade-off |
+|---|---|---|---|
+| **Sequential** | *(default)* | Queries providers one by one in `sequence` order; stops on first verified hit | Lowest upstream traffic |
+| **Fast Hedged** | `fast=true` | Starts top-ranked provider; if it hasn't answered after `max(own_p95, 1.5s)`, hedges to the next up to `fast_max_parallel` (default 2) and refunds unused tokens on cancel | Low tail latency without blind fan-out |
+| **Strict** | `pass=true` | Queries **only** the providers listed in `sequence` with no fallback | Predictable source, returns `404` if absent |
 
 ---
 
-## Fallback Phases in Detail
+## 3. Confidence Verification (`src/core/verifier.py`)
 
-### Phase 1: Syllable Phase (`&syllabus=true`)
-- **Sources**: Apple Music (ID 8).
-- **Condition**: Only triggers when `timestamps=true` and `syllabus=true`.
-- **Degradation**: If Apple Music does not have syllable-level timing or `APPLE_MUSIC_DEVELOPER_TOKEN` is unset, automatically degrades to Phase 2.
+A major pitfall in lyrics APIs is returning the **wrong song** (e.g. a cover, remix, or completely different track with a similar title). Before any provider response is served or cached, `src/core/verifier.py` scores it against:
+- **Artist & title similarity** (using `rapidfuzz` / `difflib` and `split_artists` in `src/validator.py`).
+- **Duration match** (when `duration` is supplied by the client, rejecting tracks whose length differs significantly).
+- **Content sanity** (rejecting empty/instrumental placeholders or malformed LRC).
 
-### Phase 2: Word Phase (`&word=true`)
-- **Sources**: Lrcmux (ID 7) and Apple Music (ID 8) only.
-- **Condition**: Triggers when `timestamps=true` and `word=true` or `syllabus=true`.
-- **Degradation**: If neither provider returns the requested tier, Lyrica returns the best lower-tier result already obtained from Lrcmux/Apple Music (or a richer cached entry) when lower tiers are allowed. It does not query line-only providers. With `allow_lower=false` (v2), the response is `404 tier_unavailable`.
-
-### Phase 3: Line Phase (`&timestamps=true`, normal requests)
-- **Sources**: LRCLIB (ID 2), Lrcmux (ID 7), NetEase (ID 4), Megalobiz (ID 5), and Musixmatch (ID 6, when configured).
-- **Condition**: Triggers for ordinary `timestamps=true` requests, not automatic word/syllabus requests.
-- **Degradation**: If no synchronized LRC lines exist anywhere, the controller returns the best plain-text result from the same chain.
-
-### Phase 4: Plain Lyrics Phase
-- **Sources**: LRCLIB, Genius (ID 1), NetEase, Megalobiz, and Musixmatch (when configured).
-- YouTube Music is temporarily disabled and is not queried.
+Rejected results are marked `outcome: "rejected"` (`404 no_match`) and are **never** written to the negative cache.
 
 ---
 
-## Sequential vs. Fast Parallel Mode
+## 4. SWRR Load Balancing & Health State Machine (`src/core/providers.py`)
 
-### Sequential Mode (Default)
-Providers are queried one by one in the order specified by the `sequence` parameter (or the default sequence). Execution stops as soon as a provider returns valid lyrics that satisfy the requested sync level.
+Each provider is managed by a shared **Smooth Weighted Round-Robin (SWRR)** load balancer and health state machine (persisted in Redis under `lyrica:prov:*` / `lyrica:lb:*` with atomic disk fallback in `cache_data/provider_state.json`):
 
-*Advantage*: Generates the minimum necessary network traffic.
-
-### Fast Parallel Mode (`fast=true`)
-When `fast=true`, the Fetch Controller launches concurrent async tasks against all candidates in parallel using `asyncio.as_completed()`. The first provider to respond with valid lyrics wins, and pending requests are cleanly cancelled.
-
-*Advantage*: Minimizes latency by returning the fastest responding provider.
-
----
-
-## Strict Mode (`pass=true`)
-
-If you want to prevent fallback and enforce that lyrics come **only** from specific providers, set `pass=true` in conjunction with `sequence`:
-
-```http
-GET /lyrics/?artist=Queen&song=Bohemian%20Rhapsody&sequence=genius&pass=true
-```
-
-In this mode, Lyrica will only query Genius; if Genius does not have the song, it returns `404 Not Found` immediately instead of falling back to LRCLIB or others.
+1. **Dynamic Ranking (`providers.rank`)**: Ranks eligible providers (`healthy` or `degraded`, with available tokens and concurrency headroom) by `weight = base × health × headroom × latency` (squaring the latency penalty under high load).
+2. **Health States**: `healthy → degraded → suspect → held → probing → healthy` (and `held → disabled` after `max_strikes` failed probe cycles).
+   - Clean "not found" and `not_found_is_404=True` 404s count as `ok` (never penalized).
+   - `429` triggers a `Retry-After` cooldown and AIMD RPM halving (`+1` RPM per 20 successes).
+   - 10 consecutive failures move a provider to `suspect` (background canary probes off the request path) before `held` (exponential backoff up to `max_hold_seconds`).
+3. **Admin Controls**: `GET /admin/providers` and `POST /admin/providers/{name}/{hold|release|enable|disable}` allow live inspection and manual overrides, while `GET /v2/health` exposes live state, weights, headroom, and latency percentiles.

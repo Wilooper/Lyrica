@@ -12,24 +12,29 @@ logger = logging.getLogger("base_fetcher")
 # Shared async HTTP client — one client per event loop.
 #
 # A single process-wide AsyncClient cannot safely be shared across event loops:
-# httpx/anyio primitives are bound to the loop that first uses them, and the
-# Flask sync→async bridge reuses one loop per worker thread. Keying the pool by
-# loop keeps connection reuse without "Event loop is closed" / "Future attached
-# to a different loop" failures under concurrency.
+# httpx/anyio primitives are bound to the loop that first uses them, and
+# thread-pool workers each run their own loop. Keying the pool by loop keeps
+# connection reuse without "Event loop is closed" / "Future attached to a
+# different loop" failures under concurrency.
 # --------------------------------------------------------------------------- #
-_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, httpx.AsyncClient]]" = weakref.WeakKeyDictionary()
 _CLIENT_LOCK = threading.Lock()
 
 
-def get_http_client() -> httpx.AsyncClient:
+def get_http_client(proxy: str | None = None) -> httpx.AsyncClient:
     loop = asyncio.get_running_loop()
+    proxy_key = proxy or ""
     with _CLIENT_LOCK:
-        client = _CLIENTS.get(loop)
+        per_loop = _CLIENTS.get(loop)
+        if per_loop is None:
+            per_loop = {}
+            _CLIENTS[loop] = per_loop
+        client = per_loop.get(proxy_key)
         if client is None or client.is_closed:
-            client = httpx.AsyncClient(
-                timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=3.0),
-                limits=httpx.Limits(max_connections=200, max_keepalive_connections=50, keepalive_expiry=30.0),
-                headers={
+            kwargs: dict = {
+                "timeout": httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=3.0),
+                "limits": httpx.Limits(max_connections=200, max_keepalive_connections=50, keepalive_expiry=30.0),
+                "headers": {
                     "User-Agent": (
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                         "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -37,11 +42,26 @@ def get_http_client() -> httpx.AsyncClient:
                     ),
                     "Accept-Language": "en-US,en;q=0.9",
                 },
-                follow_redirects=True,
-            )
-            _CLIENTS[loop] = client
+                "follow_redirects": True,
+            }
+            if proxy:
+                kwargs["proxy"] = proxy
+            client = httpx.AsyncClient(**kwargs)
+            per_loop[proxy_key] = client
         return client
 
+
+def close_loop_http_client(loop: asyncio.AbstractEventLoop) -> None:
+    """Close and remove all cached AsyncClients (direct + proxied) bound to *loop*."""
+    with _CLIENT_LOCK:
+        per_loop = _CLIENTS.pop(loop, None)
+    if per_loop:
+        for client in per_loop.values():
+            if not client.is_closed:
+                try:
+                    loop.run_until_complete(client.aclose())
+                except Exception:
+                    pass
 
 
 def build_result(
@@ -96,6 +116,9 @@ def _tag_to_ms(minutes: str, seconds: str, fraction: str | None) -> int | None:
     return ms
 
 
+_MAX_LRC_CHARS = 512 * 1024
+
+
 def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list:
     """Parse LRC-format timestamped lyrics into timed line dicts.
 
@@ -103,7 +126,7 @@ def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list:
     metadata tags, and ``[offset:...]``. Output is sorted by start time so the
     verifier's monotonicity check is meaningful.
     """
-    if not lrc_text:
+    if not lrc_text or len(lrc_text) > _MAX_LRC_CHARS:
         return []
 
     offset_match = _LRC_OFFSET_RE.search(lrc_text)
@@ -151,18 +174,189 @@ def parse_lrc(lrc_text: str, total_duration_ms: int | None = None) -> list:
 # --------------------------------------------------------------------------- #
 # Base class
 # --------------------------------------------------------------------------- #
+# Sync tiers, richest first. One-letter codes are used in docs / capabilities.
+TIER_CODES = {"syllable": "S", "word": "W", "line": "L", "plain": "P"}
+_TIER_ORDER = ("syllable", "word", "line", "plain")
+
+
+def fetcher_tiers(fetcher) -> tuple:
+    """Native tiers a fetcher declares (best first). Unknown -> plain only."""
+    declared = getattr(fetcher, "tiers", None)
+    if not declared:
+        return ("plain",)
+    return tuple(t for t in _TIER_ORDER if t in declared)
+
+
+def tier_code(fetcher) -> str:
+    """e.g. ``"WLP"`` for a word-capable source, ``"P"`` for plain-only."""
+    return "".join(TIER_CODES[t] for t in fetcher_tiers(fetcher))
+
+
+class ProviderError(Exception):
+    """Base exception for upstream provider transport or protocol failures."""
+
+
+class ProviderTimeout(ProviderError):
+    """Upstream request timed out."""
+
+
+class ProviderConnectError(ProviderError):
+    """DNS, TCP, TLS, or network transport error."""
+
+
+class ProviderHTTPError(ProviderError):
+    """Unexpected HTTP error status from an upstream provider."""
+
+    def __init__(self, status: int, message: str = "") -> None:
+        self.status = int(status)
+        super().__init__(message or f"HTTP {self.status}")
+
+
+class ProviderRateLimited(ProviderHTTPError):
+    """HTTP 429 Too Many Requests from an upstream provider."""
+
+    def __init__(self, retry_after: float | None = None, message: str = "") -> None:
+        self.retry_after = retry_after
+        super().__init__(429, message or "HTTP 429 rate limited")
+
+
+class ProviderAuthError(ProviderHTTPError):
+    """HTTP 401/403 authentication or authorization failure."""
+
+
+class ProviderBadResponse(ProviderError):
+    """Unparseable or schema-broken response from an upstream provider."""
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return max(1.0, float(value.strip()))
+    except ValueError:
+        return None
+
+
 class BaseFetcher:
     """
     Abstract base fetcher.
 
     Subclasses implement `fetch(artist, song, timestamps)` and should:
-      - Use `get_http_client()` for all HTTP calls (async).
-      - Return `build_result(...)` so the shape is always consistent.
-      - Catch and log their own exceptions, returning None on failure.
+      - Declare ``tiers``: the sync tiers they can natively return, best first
+        (any of "syllable", "word", "line", "plain").
+      - Use ``http_get`` / ``http_post`` (backed by ``get_http_client()``).
+      - Return ``None`` ONLY for a clean "song not found".
+      - Let ``ProviderError`` subclasses propagate for transport/HTTP failures.
     """
 
     source_name: str = "unknown"
+    tiers: tuple = ("plain",)
+    not_found_is_404: bool = False
+    cost_per_fetch: int = 1
+    canary: tuple[str, str] | None = ("Coldplay", "Yellow")
+    regions: tuple[str, ...] = ()
+    scripts: tuple[str, ...] = ()
+
+    def _pick_proxy(self) -> str | None:
+        try:
+            from src.core.proxy_policy import proxy_url_for, should_use_proxy
+            if not should_use_proxy(self.source_name):
+                return None
+            from src.proxy_manager import get_proxy_manager
+            mgr = get_proxy_manager()
+            return mgr.get_next() or proxy_url_for(self.source_name)
+        except Exception:
+            return None
+
+    def _adaptive_timeout(self) -> httpx.Timeout | None:
+        """Compute per-provider adaptive timeout from recent p99 latency (>= 20 samples)."""
+        try:
+            from src.core.providers import get_provider_state
+            st = get_provider_state(self.source_name)
+            if st is not None and len(st.latencies) >= 20:
+                lats = sorted(st.latencies)
+                p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))]
+                read_t = max(1.5, min(10.0, p99 * 1.5))
+                return httpx.Timeout(connect=min(5.0, read_t), read=read_t, write=5.0, pool=3.0)
+        except Exception:
+            pass
+        return None
+
+    async def _http_request(
+        self,
+        method: str,
+        url: str,
+        *,
+        allow_404: bool | None = None,
+        use_proxy: bool = True,
+        **kwargs,
+    ) -> httpx.Response:
+        if "timeout" not in kwargs:
+            at = self._adaptive_timeout()
+            if at is not None:
+                kwargs["timeout"] = at
+        proxy = self._pick_proxy() if use_proxy else None
+        attempts = 2 if proxy else 1
+        last_exc: Exception | None = None
+
+        for attempt in range(attempts):
+            if attempt > 0:
+                proxy = self._pick_proxy()
+            client = get_http_client(proxy=proxy)
+            try:
+                resp = await client.request(method, url, **kwargs)
+                if proxy:
+                    from src.proxy_manager import get_proxy_manager
+                    if resp.status_code in (407, 502, 503):
+                        get_proxy_manager().mark_failure(proxy)
+                    else:
+                        get_proxy_manager().mark_success(proxy)
+                break
+            except httpx.TimeoutException as exc:
+                if proxy:
+                    from src.proxy_manager import get_proxy_manager
+                    get_proxy_manager().mark_failure(proxy)
+                last_exc = ProviderTimeout(str(exc))
+            except (httpx.ConnectError, httpx.NetworkError, httpx.TransportError) as exc:
+                if proxy:
+                    from src.proxy_manager import get_proxy_manager
+                    get_proxy_manager().mark_failure(proxy)
+                last_exc = ProviderConnectError(str(exc))
+            except httpx.HTTPError as exc:
+                raise ProviderError(str(exc)) from exc
+        else:
+            assert last_exc is not None
+            raise last_exc
+
+        status = resp.status_code
+        if status == 404 and (self.not_found_is_404 if allow_404 is None else allow_404):
+            return resp
+        if status == 429:
+            ra = _parse_retry_after(resp.headers.get("Retry-After"))
+            raise ProviderRateLimited(retry_after=ra)
+        if status in (401, 403):
+            raise ProviderAuthError(status)
+        if status >= 400:
+            raise ProviderHTTPError(status)
+        return resp
+
+    async def http_get(self, url: str, **kwargs) -> httpx.Response:
+        return await self._http_request("GET", url, **kwargs)
+
+    async def http_post(self, url: str, **kwargs) -> httpx.Response:
+        return await self._http_request("POST", url, **kwargs)
 
     def fetch(self, artist: str, song: str, timestamps: bool = False):
         """Override in subclass. May be sync or async."""
         raise NotImplementedError
+
+    async def fetch_by_id(
+        self,
+        track_id: str,
+        artist: str = "",
+        song: str = "",
+        timestamps: bool = False,
+        **kwargs,
+    ):
+        """Optional direct-by-ID lookup used by the provider routing index."""
+        return None

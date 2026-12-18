@@ -6,13 +6,44 @@ load_dotenv()
 
 # Base directory of project
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LYRICA_DATA_DIR = os.getenv("LYRICA_DATA_DIR", "").strip() or os.path.join(BASE_DIR, "data")
 
 # Caching (Render safe)
-CACHE_DIR = os.getenv("CACHE_DIR") or os.path.join(BASE_DIR, "cache_data")
+CACHE_DIR = os.getenv("CACHE_DIR") or os.path.join(LYRICA_DATA_DIR, "cache_data")
 CACHE_TTL = int(os.getenv("CACHE_TTL", 86400))  # seconds (default: 24 hours — lyrics never change)
 
-# Admin security key (MUST be set on Render)
-ADMIN_KEY = os.getenv("ADMIN_KEY")
+
+def _load_or_create_admin_key() -> str:
+    env_key = (os.getenv("ADMIN_KEY") or "").strip()
+    if env_key:
+        return env_key
+    key_file = os.path.join(LYRICA_DATA_DIR, "admin_key")
+    try:
+        if os.path.isfile(key_file):
+            with open(key_file, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+            if val:
+                return val
+    except OSError:
+        pass
+    import secrets
+    generated = secrets.token_urlsafe(32)
+    try:
+        os.makedirs(LYRICA_DATA_DIR, exist_ok=True)
+        with open(key_file, "w", encoding="utf-8") as f:
+            f.write(generated)
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
+        print(f"[Lyrica] Generated ADMIN_KEY (saved to {key_file}): {generated}")
+    except OSError:
+        print(f"[Lyrica] Generated ephemeral ADMIN_KEY: {generated}")
+    return generated
+
+
+# Admin security key (auto-generated into $LYRICA_DATA_DIR/admin_key if unset)
+ADMIN_KEY = _load_or_create_admin_key()
 
 
 # logging

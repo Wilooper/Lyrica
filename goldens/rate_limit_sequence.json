@@ -1,0 +1,673 @@
+{
+  "case": "rate_limit_sequence",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:47:15Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "14"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "13"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "12"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "11"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "10"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "9"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "8"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "7"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "6"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "5"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "4"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "3"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "2"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "1"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json",
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "0"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "tiers": [
+          "plain",
+          "line",
+          "word",
+          "syllable"
+        ],
+        "providers": [
+          "better_lyrics",
+          "genie",
+          "genius",
+          "kugou",
+          "kuwo",
+          "lrc_red",
+          "lrclib",
+          "lrcmux",
+          "lyricsovh",
+          "megalobiz",
+          "melon",
+          "netease",
+          "petitlyrics",
+          "qqmusic",
+          "unison",
+          "vibe",
+          "ytmusic"
+        ],
+        "ai": false,
+        "byok": false,
+        "compression": false
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 429,
+      "headers": {
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "0",
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "error",
+        "error": {
+          "message": "Rate limit exceeded. Please wait 59 seconds before retrying.",
+          "timestamp": "2026-12-14T16:47:15.529945+00:00"
+        }
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 429,
+      "headers": {
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "0",
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "error",
+        "error": {
+          "message": "Rate limit exceeded. Please wait 59 seconds before retrying.",
+          "timestamp": "2026-12-14T16:47:15.530847+00:00"
+        }
+      },
+      "ascii_escaped": false
+    },
+    {
+      "status": 429,
+      "headers": {
+        "x-ratelimit-limit": "15",
+        "x-ratelimit-remaining": "0",
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "status": "error",
+        "error": {
+          "message": "Rate limit exceeded. Please wait 59 seconds before retrying.",
+          "timestamp": "2026-12-14T16:47:15.531617+00:00"
+        }
+      },
+      "ascii_escaped": false
+    }
+  ]
+}

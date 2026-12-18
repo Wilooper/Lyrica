@@ -1,352 +1,25 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Flask API Documentation",
-    "version": "1.0.0",
-    "description": "Auto-generated OpenAPI documentation using AST static analysis."
+    "title": "Lyrica",
+    "description": "Lyrics aggregator API. `GET /v2/lyrics` returns plain, line, word or syllable synced lyrics from many providers; `GET /v2/capabilities` shows which providers support which tier (S=syllable, W=word, L=line, P=plain).",
+    "version": "2.0.0b1"
   },
   "paths": {
-    "/": {
-      "get": {
-        "summary": "Home",
-        "description": "Main API documentation endpoint",
-        "operationId": "home_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    },
-                    "parameters": {
-                      "type": "string"
-                    },
-                    "fetchers": {
-                      "type": "string"
-                    },
-                    "api": {
-                      "type": "string"
-                    },
-                    "description": {
-                      "type": "string"
-                    },
-                    "version": {
-                      "type": "string"
-                    },
-                    "timestamp": {
-                      "type": "string"
-                    },
-                    "endpoints": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/lyrics/": {
-      "get": {
-        "summary": "Lyrics",
-        "description": "Fetch lyrics with optional mood analysis and metadata",
-        "operationId": "lyrics_get",
-        "parameters": [
-          {
-            "name": "artist",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "metadata",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "pass",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "word",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "timestamps",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "fast",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "translate",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "song",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "syllabus",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "romanize",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "mood",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sequence",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "timestamp",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v2/lyrics": {
-      "get": {
-        "summary": "V2 Lyrics",
-        "description": "Lean v2 lyrics endpoint with ETag/304 and tier derivation.",
-        "operationId": "v2_lyrics_get",
-        "parameters": [
-          {
-            "name": "artist",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "lite",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "fields",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "translate",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "fast",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "song",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "lang",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "romanize",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "allow_lower",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tier",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "allowed": {
-                      "type": "string"
-                    },
-                    "tier": {
-                      "type": "string"
-                    },
-                    "err": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v2/capabilities": {
       "get": {
-        "summary": "V2 Capabilities",
-        "description": "Describe what this instance supports.",
-        "operationId": "v2_capabilities_get",
-        "parameters": [],
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Providers and what each supports",
+        "description": "Describe what this instance supports (S=syllable, W=word, L=line, P=plain).",
+        "operationId": "meta_capabilities",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "providers": {
-                      "type": "string"
-                    },
-                    "compression": {
-                      "type": "string"
-                    },
-                    "tiers": {
-                      "type": "string"
-                    },
-                    "ai": {
-                      "type": "string"
-                    },
-                    "byok": {
-                      "type": "string"
-                    },
-                    "v": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
@@ -355,181 +28,439 @@
     },
     "/v2/health": {
       "get": {
-        "summary": "V2 Health",
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Provider breakers, quotas and cache",
         "description": "Provider breaker/quota state, queue stats, and cache stats.",
-        "operationId": "v2_health_get",
-        "parameters": [],
+        "operationId": "meta_health_v2",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "providers": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "cache": {
-                      "type": "string"
-                    },
-                    "singleflight": {
-                      "type": "string"
-                    },
-                    "timestamp": {
-                      "type": "string"
-                    },
-                    "negative_cache": {
-                      "type": "string"
-                    },
-                    "v": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
         }
       }
     },
-    "/metadata/": {
+    "/health": {
       "get": {
-        "summary": "Metadata",
-        "description": "Get song metadata only (without lyrics)",
-        "operationId": "metadata_get",
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Liveness probe",
+        "description": "Liveness probe (no network I/O, async so threadpool saturation never stalls it).",
+        "operationId": "meta_health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Readiness probe",
+        "description": "Readiness probe: report optional Redis connectivity, never fail on it.",
+        "operationId": "meta_readiness",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/lyrics": {
+      "get": {
+        "tags": [
+          "Lyrics"
+        ],
+        "summary": "Fetch lyrics",
+        "description": "Lyrics in the lean v2 format (also served at the legacy `/lyrics` and `/lyrics/`).\n\n`tier` picks the sync level: `plain` < `line` < `word` < `syllable`.\nAdd `config=true` to inherit defaults from `.lyrica.config`.",
+        "operationId": "lyrics_v2_lyrics",
         "parameters": [
           {
             "name": "artist",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "Artist name.",
+              "examples": [
+                "The Beatles"
+              ],
+              "title": "Artist"
+            },
+            "description": "Artist name."
           },
           {
             "name": "song",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/trending/": {
-      "get": {
-        "summary": "Trending",
-        "description": "Get trending songs by country",
-        "operationId": "trending_get",
-        "parameters": [
-          {
-            "name": "country",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "Song title.",
+              "examples": [
+                "Imagine"
+              ],
+              "title": "Song"
+            },
+            "description": "Song title."
           },
           {
-            "name": "countries",
+            "name": "tier",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
+              "anyOf": [
+                {
+                  "enum": [
+                    "plain",
+                    "line",
+                    "word",
+                    "syllable"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
                 }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/analytics/top-queries/": {
-      "get": {
-        "summary": "Top Queries",
-        "description": "Get top user queries globally or by country",
-        "operationId": "top_queries_get",
-        "parameters": [
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
+              ],
+              "description": "Sync level wanted. Default `line`. Overrides the legacy flags below.",
+              "title": "Tier"
+            },
+            "description": "Sync level wanted. Default `line`. Overrides the legacy flags below."
           },
           {
-            "name": "country",
+            "name": "allow_lower",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "If the requested tier is unavailable, return the best lower tier instead of 404.",
+              "default": "true",
+              "title": "Allow Lower"
+            },
+            "description": "If the requested tier is unavailable, return the best lower tier instead of 404."
+          },
+          {
+            "name": "lite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Compact payload (drops src/artist/title/dur).",
+              "title": "Lite"
+            },
+            "description": "Compact payload (drops src/artist/title/dur)."
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated response fields to keep (`v` and `tier` always stay).",
+              "title": "Fields"
+            },
+            "description": "Comma-separated response fields to keep (`v` and `tier` always stay)."
+          },
+          {
+            "name": "translate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Translate lyrics (needs a Groq key).",
+              "title": "Translate"
+            },
+            "description": "Translate lyrics (needs a Groq key)."
+          },
+          {
+            "name": "romanize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Romanize lyrics (needs a Groq key).",
+              "title": "Romanize"
+            },
+            "description": "Romanize lyrics (needs a Groq key)."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target language for translate/romanize (e.g. `en`, `hindi`).",
+              "title": "Lang"
+            },
+            "description": "Target language for translate/romanize (e.g. `en`, `hindi`)."
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Alias of `lang`.",
+              "title": "Language"
+            },
+            "description": "Alias of `lang`."
+          },
+          {
+            "name": "fast",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Query providers in parallel (lower latency, more quota).",
+              "title": "Fast"
+            },
+            "description": "Query providers in parallel (lower latency, more quota)."
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expected track length in seconds, used to reject wrong versions.",
+              "title": "Duration"
+            },
+            "description": "Expected track length in seconds, used to reject wrong versions."
+          },
+          {
+            "name": "sequence",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Provider order: comma-separated names or ids, e.g. `lrclib,netease` or `2,4`.",
+              "title": "Sequence"
+            },
+            "description": "Provider order: comma-separated names or ids, e.g. `lrclib,netease` or `2,4`."
+          },
+          {
+            "name": "config",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Inherit unset options from the server's `.lyrica.config`.",
+              "title": "Config"
+            },
+            "description": "Inherit unset options from the server's `.lyrica.config`."
+          },
+          {
+            "name": "timestamps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Legacy v1 flag: line sync. Ignored when `tier` is set.",
+              "title": "Timestamps"
+            },
+            "description": "Legacy v1 flag: line sync. Ignored when `tier` is set."
+          },
+          {
+            "name": "word",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set.",
+              "title": "Word"
+            },
+            "description": "Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set."
+          },
+          {
+            "name": "syllabus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set.",
+              "title": "Syllabus"
+            },
+            "description": "Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set."
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Missing/oversized artist or song, bad tier or bad duration."
+          },
+          "404": {
+            "description": "No provider had the song (`not_found` / `no_match` / `tier_unavailable`)."
+          },
+          "503": {
+            "description": "All providers unavailable, or AI not configured for translate/romanize."
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -537,267 +468,59 @@
         }
       }
     },
-    "/analytics/trending-by-country/": {
+    "/metadata": {
       "get": {
-        "summary": "Trending By Country",
-        "description": "Get top queries for each country",
-        "operationId": "trending_by_country_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/analytics/trending-vs-queries/": {
-      "get": {
-        "summary": "Trending Vs Queries",
-        "description": "Compare trending songs with top user queries",
-        "operationId": "trending_vs_queries_get",
+        "tags": [
+          "Metadata"
+        ],
+        "summary": "Song metadata (no lyrics)",
+        "description": "Get song metadata only (cover art, duration, genre...), without lyrics.",
+        "operationId": "metadata_metadata",
         "parameters": [
           {
-            "name": "country",
+            "name": "artist",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/analytics/trending-intersection/": {
-      "get": {
-        "summary": "Trending Intersection",
-        "description": "Find queries that match trending songs",
-        "operationId": "trending_intersection_get",
-        "parameters": [
+              "type": "string",
+              "description": "Artist name.",
+              "examples": [
+                "The Beatles"
+              ],
+              "title": "Artist"
+            },
+            "description": "Artist name."
+          },
           {
-            "name": "country",
+            "name": "song",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "type": "string"
-            }
+              "type": "string",
+              "description": "Song title.",
+              "examples": [
+                "Imagine"
+              ],
+              "title": "Song"
+            },
+            "description": "Song title."
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
-          }
-        }
-      }
-    },
-    "/api/jiosaavn/search": {
-      "get": {
-        "summary": "Jiosaavn Search",
-        "description": "Search for songs on JioSaavn",
-        "operationId": "jiosaavn_search_get",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "results": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/jiosaavn/play": {
-      "get": {
-        "summary": "Jiosaavn Play",
-        "description": "Get playable stream URL from JioSaavn",
-        "operationId": "jiosaavn_play_get",
-        "parameters": [
-          {
-            "name": "songLink",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/suggestion": {
-      "get": {
-        "summary": "Suggestion",
-        "description": "Search MusicBrainz for songs matching a query and return title + artist",
-        "operationId": "suggestion_get",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    },
-                    "limit": {
-                      "type": "string"
-                    },
-                    "query": {
-                      "type": "string"
-                    },
-                    "results": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "total": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/app": {
-      "get": {
-        "summary": "App Page",
-        "description": "Serve the web-based music application",
-        "operationId": "app_page_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -807,26 +530,18 @@
     },
     "/cache/stats": {
       "get": {
-        "summary": "Route Cache Stats",
-        "description": "Get cache statistics and information",
-        "operationId": "route_cache_stats_get",
-        "parameters": [],
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Cache statistics",
+        "description": "Cache statistics (public; filesystem paths are redacted).",
+        "operationId": "meta_route_cache_stats",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
@@ -835,100 +550,98 @@
     },
     "/cache/clear": {
       "post": {
-        "summary": "Route Clear Cache",
-        "description": "Clear all cached data (Admin only)",
-        "operationId": "route_clear_cache_post",
-        "parameters": [
-          {
-            "name": "key",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
+        "tags": [
+          "Admin"
         ],
+        "summary": "Clear all caches",
+        "description": "Clear all cached data (admin only).",
+        "operationId": "admin_route_clear_cache",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "details": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
-        }
-      }
-    },
-    "/favicon.ico": {
-      "get": {
-        "summary": "Favicon",
-        "description": "Favicon endpoint",
-        "operationId": "favicon_get",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {}
-                }
-              }
-            }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
           }
-        }
+        ]
       }
     },
     "/v2/proxy/set": {
       "post": {
-        "summary": "Proxy Set",
-        "description": "Add a proxy to the pool (admin-key protected)",
-        "operationId": "proxy_set_post",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Add a proxy to the pool",
+        "operationId": "admin_proxy_set",
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ],
         "parameters": [
           {
             "name": "proxy",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON).",
+              "title": "Proxy"
+            },
+            "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON)."
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "pool_size": {
-                      "type": "string"
-                    }
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "description": "Alternatively pass `proxy` as a query parameter.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "proxy": {
+                    "type": "string",
+                    "example": "http://user:pass@host:8080"
                   }
                 }
               }
@@ -939,80 +652,70 @@
     },
     "/v2/proxy/remove": {
       "delete": {
-        "summary": "Proxy Remove",
-        "description": "Remove a proxy from the pool by URL (admin-key protected)",
-        "operationId": "proxy_remove_delete",
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove a proxy from the pool",
+        "operationId": "admin_proxy_remove",
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ],
         "parameters": [
           {
             "name": "proxy",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
-            }
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON).",
+              "title": "Proxy"
+            },
+            "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON)."
           }
         ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "pool_size": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
           }
-        }
-      },
-      "post": {
-        "summary": "Proxy Remove",
-        "description": "Remove a proxy from the pool by URL (admin-key protected)",
-        "operationId": "proxy_remove_post",
-        "parameters": [
-          {
-            "name": "proxy",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "pool_size": {
-                      "type": "string"
-                    }
+        },
+        "requestBody": {
+          "required": false,
+          "description": "Alternatively pass `proxy` as a query parameter.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "proxy": {
+                    "type": "string",
+                    "example": "http://user:pass@host:8080"
                   }
                 }
               }
@@ -1023,158 +726,207 @@
     },
     "/v2/proxy/list": {
       "get": {
-        "summary": "Proxy List",
-        "description": "List all proxies with masked credentials (admin-key protected)",
-        "operationId": "proxy_list_get",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List proxies (masked)",
+        "operationId": "admin_proxy_list",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "proxies": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "pool_size": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
       }
     },
     "/v2/proxy/clear": {
       "post": {
-        "summary": "Proxy Clear",
-        "description": "Remove all proxies from the pool (admin-key protected)",
-        "operationId": "proxy_clear_post",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove every proxy",
+        "operationId": "admin_proxy_clear",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "pool_size": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
       }
     },
     "/config/status": {
       "get": {
-        "summary": "Config Status",
-        "description": "Show currently loaded config file and effective settings",
-        "operationId": "config_status_get",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Active .lyrica.config values",
+        "operationId": "admin_config_status",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "timestamp": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "config": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
       }
     },
     "/config/reload": {
       "post": {
-        "summary": "Config Reload",
-        "description": "Force config file reload without restarting the server (admin-key protected)",
-        "operationId": "config_reload_post",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Reload .lyrica.config",
+        "operationId": "admin_config_reload",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "config": {
-                      "type": "string"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "timestamp": {
-                      "type": "string"
-                    }
-                  }
-                }
+                "schema": {}
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
       }
     },
-    "/admin/cache/clear": {
+    "/admin/providers": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Provider health & load-balancer state",
+        "operationId": "admin_admin_providers_list",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/admin/providers/{name}/{action}": {
       "post": {
-        "summary": "Admin Clear Cache",
-        "description": "Endpoint for admin_clear_cache",
-        "operationId": "admin_clear_cache_post",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Hold, release, enable, or disable a provider",
+        "operationId": "admin_admin_provider_action",
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Action"
+            }
+          },
+          {
+            "name": "seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional hold duration in seconds (for action=hold).",
+              "title": "Seconds"
+            },
+            "description": "Optional hold duration in seconds (for action=hold)."
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    },
-                    "details": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1182,20 +934,77 @@
         }
       }
     },
-    "/admin/cache/stats": {
+    "/admin/status.json": {
       "get": {
-        "summary": "Admin Cache Stats",
-        "description": "Endpoint for admin_cache_stats",
-        "operationId": "admin_cache_stats_get",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin status JSON snapshot",
+        "operationId": "admin_admin_status_json",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/admin/doctor": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Run self-diagnostic checks",
+        "operationId": "admin_admin_doctor",
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also probe provider canaries",
+              "default": false,
+              "title": "Network"
+            },
+            "description": "Also probe provider canaries"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {}
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1203,39 +1012,106 @@
         }
       }
     },
-    "/health": {
+    "/admin/index/stats": {
       "get": {
-        "summary": "Health Check",
-        "description": "Liveness probe \u2014 deliberately does no network I/O.\n\nA health check that pings Redis on every probe can block a worker and\ncause the orchestrator to kill a perfectly healthy container. Use\n/health/ready for dependency checks.",
-        "operationId": "health_check_get",
-        "parameters": [],
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Provider routing index statistics",
+        "operationId": "admin_admin_index_stats",
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/trending/": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Trending songs",
+        "operationId": "catalog_trending",
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX.",
+              "default": "US",
+              "title": "Country"
+            },
+            "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX."
+          },
+          {
+            "name": "countries",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated country codes (overrides `country`).",
+              "title": "Countries"
+            },
+            "description": "Comma-separated country codes (overrides `country`)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "20",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string"
-                    },
-                    "mode": {
-                      "type": "string"
-                    },
-                    "service": {
-                      "type": "string"
-                    },
-                    "uptime_seconds": {
-                      "type": "string"
-                    },
-                    "version": {
-                      "type": "string"
-                    },
-                    "timestamp": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1243,20 +1119,323 @@
         }
       }
     },
-    "/health/ready": {
+    "/analytics/top-queries/": {
       "get": {
-        "summary": "Readiness Check",
-        "description": "Readiness probe \u2014 verifies optional Redis connectivity.",
-        "operationId": "readiness_check_get",
-        "parameters": [],
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Top user queries",
+        "operationId": "catalog_top_queries",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "20",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX. Omit for global.",
+              "title": "Country"
+            },
+            "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX. Omit for global."
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only count the last N days (integer, 1-3650). Omit for all time.",
+              "title": "Days"
+            },
+            "description": "Only count the last N days (integer, 1-3650). Omit for all time."
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Successful response",
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {}
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/trending-by-country/": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Top queries per country",
+        "operationId": "catalog_trending_by_country",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "10",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/trending-vs-queries/": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Trending vs user queries",
+        "operationId": "catalog_trending_vs_queries",
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX.",
+              "default": "US",
+              "title": "Country"
+            },
+            "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "10",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/trending-intersection/": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Queries that match trending songs",
+        "operationId": "catalog_trending_intersection",
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX.",
+              "default": "US",
+              "title": "Country"
+            },
+            "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "10",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/suggestion": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Song title suggestions (MusicBrainz)",
+        "operationId": "catalog_suggestion",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Search text.",
+              "examples": [
+                "Imagine"
+              ],
+              "title": "Q"
+            },
+            "description": "Search text."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
+              "default": "10",
+              "title": "Limit"
+            },
+            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1264,5 +1443,90 @@
         }
       }
     }
-  }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "AdminBearer": {
+        "type": "http",
+        "description": "Admin key as a Bearer token (preferred).",
+        "scheme": "bearer"
+      },
+      "AdminKeyHeader": {
+        "type": "apiKey",
+        "description": "Legacy admin key header.",
+        "in": "header",
+        "name": "X-ADMIN-KEY"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Lyrics",
+      "description": "Fetch lyrics (plain, line, word or syllable synced)."
+    },
+    {
+      "name": "Metadata",
+      "description": "Song metadata without lyrics."
+    },
+    {
+      "name": "Catalog",
+      "description": "Trending charts, analytics, and search suggestions."
+    },
+    {
+      "name": "Meta",
+      "description": "Capabilities, health and cache statistics."
+    },
+    {
+      "name": "Admin",
+      "description": "Admin-only: cache clearing, proxy pool and config. Use **Authorize**."
+    }
+  ]
 }

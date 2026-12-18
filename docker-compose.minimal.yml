@@ -1,0 +1,27 @@
+# Minimal single-container Lyrica deployment (no Redis required).
+# Usage: docker compose -f docker-compose.minimal.yml up -d
+
+services:
+  lyrica:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-7860}:7860"
+    environment:
+      LYRICA_PROFILE: "${LYRICA_PROFILE:-balanced}"
+      LYRICA_DATA_DIR: /data
+      PORT: "7860"
+    volumes:
+      - lyrica-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:7860/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  lyrica-data:

@@ -1,0 +1,20 @@
+# UNTESTED TEMPLATE — Render Web Service
+services:
+  - type: web
+    name: lyrica
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: LYRICA_PROFILE
+        value: low
+      - key: LYRICA_DATA_DIR
+        value: /data
+      - key: TRUST_PROXY
+        value: "1"
+    disk:
+      name: lyrica-data
+      mountPath: /data
+      sizeGB: 1

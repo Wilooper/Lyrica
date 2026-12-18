@@ -28,6 +28,7 @@ logger = get_logger("verifier")
 
 ACCEPT_CONFIDENCE = 0.85
 MIN_CONFIDENCE = 0.60
+DURATION_TOLERANCE_MS = 10_000
 
 # When the caller knows the track length but the provider does not report one,
 # the LRC itself must still fit inside that length.
@@ -157,7 +158,7 @@ def _duration_score(result: dict, expected_ms: int | None) -> tuple[float | None
     delta = abs(actual - expected_ms)
     if delta <= 3000:
         return 1.0, "ok"
-    if delta <= 10_000:
+    if delta <= DURATION_TOLERANCE_MS:
         return 0.5, f"duration delta {delta}ms"
     return 0.0, f"duration mismatch {delta}ms"
 

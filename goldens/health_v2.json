@@ -1,0 +1,51 @@
+{
+  "case": "health_v2",
+  "recorded_from": "http://127.0.0.1:5001",
+  "recorded_at": "2026-12-14T16:46:06Z",
+  "responses": [
+    {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "kind": "json",
+      "body": {
+        "v": 2,
+        "status": "ok",
+        "providers": {},
+        "singleflight": {
+          "inflight": 0,
+          "leaders": 0,
+          "followers": 0,
+          "wait_timeouts": 0
+        },
+        "negative_cache": {
+          "entries": 0,
+          "hits": 0,
+          "writes": 0,
+          "ttl_seconds": 3600
+        },
+        "cache": {
+          "backend": "memory+disk",
+          "memory_l1_items": 0,
+          "redis_l2": {
+            "connected": false,
+            "keys": 0
+          },
+          "disk_l3_files": 0,
+          "cache_files": 0,
+          "ttl_seconds": 86400,
+          "version": "v7",
+          "negative": {
+            "entries": 0,
+            "hits": 0,
+            "writes": 0,
+            "ttl_seconds": 3600
+          }
+        },
+        "timestamp": "2026-12-14T16:46:06.693142+00:00"
+      },
+      "ascii_escaped": false
+    }
+  ]
+}
