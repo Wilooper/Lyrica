@@ -42,9 +42,9 @@ class GenieFetcher(BaseFetcher):
     regions = ("KR",)
     scripts = ("hangul",)
 
-    async def _search(self, client, artist: str, song: str) -> list[dict]:
-        resp = await client.get(_SEARCH_URL, params={"query": f"{song} {artist}".strip()})
-        if resp.status_code != 200:
+    async def _search(self, artist: str, song: str) -> list[dict]:
+        resp = await self.http_get(_SEARCH_URL, params={"query": f"{song} {artist}".strip()}, allow_404=True)
+        if resp.status_code == 404:
             return []
         out: list[dict] = []
         for sid, row in _ROW_RE.findall(resp.text):
@@ -61,10 +61,9 @@ class GenieFetcher(BaseFetcher):
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch plain lyrics for ``artist`` - ``song`` from Genie."""
-        client = get_http_client()
         logger.info("[genie_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(client, artist, song))[:_MAX_CANDIDATES]:
+        for cand in (await self._search(artist, song))[:_MAX_CANDIDATES]:
             resp = await self.http_get(_SONGINFO_URL.format(id=cand["id"]), allow_404=True)
             if resp.status_code == 404:
                 continue

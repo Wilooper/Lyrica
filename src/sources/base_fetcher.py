@@ -309,6 +309,9 @@ class BaseFetcher:
                     from src.proxy_manager import get_proxy_manager
                     if resp.status_code in (407, 502, 503):
                         get_proxy_manager().mark_failure(proxy)
+                        last_exc = ProviderHTTPError(resp.status_code, f"proxy returned HTTP {resp.status_code}")
+                        if attempt + 1 < attempts:
+                            continue
                     else:
                         get_proxy_manager().mark_success(proxy)
                 break

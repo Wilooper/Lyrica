@@ -144,7 +144,13 @@ class GroqKeyManager:
 
     @property
     def has_keys(self) -> bool:
-        """Check if any keys are configured at all."""
+        """Check if at least one healthy (non-quarantined) key is available."""
+        with self._lock:
+            return any(self._is_healthy(k) for k in self._keys)
+
+    @property
+    def has_configured_keys(self) -> bool:
+        """Check if any keys are configured at all (ignoring cooldowns)."""
         return len(self._keys) > 0
 
 

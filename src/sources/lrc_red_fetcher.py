@@ -26,6 +26,8 @@ _MAX_CANDIDATES = 3
 class LrcRedFetcher(BaseFetcher):
     source_name = "lrc_red"
     tiers = ('word', 'line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
+    not_found_is_404 = True
+    cost_per_fetch = 2
 
     @staticmethod
     def _parse_lines(lyrics_data) -> tuple[list[str], list[dict]]:
@@ -64,12 +66,6 @@ class LrcRedFetcher(BaseFetcher):
         elif isinstance(lyrics_data, str) and lyrics_data:
             plain_lines = [lyrics_data]
         return plain_lines, timed
-
-class LrcRedFetcher(BaseFetcher):
-    source_name = "lrc_red"
-    tiers = ('word', 'line', 'plain')
-    not_found_is_404 = True
-    cost_per_fetch = 2
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch lyrics for ``artist`` - ``song`` from Lrc.red."""

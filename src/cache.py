@@ -235,21 +235,34 @@ _MEMORY_CACHE = _MemoryLRUCache(max_bytes=_L1_MAX_BYTES)
 # ── L2: Redis Client Singleton ───────────────────────────────────────────────
 _REDIS_CLIENT = None
 _REDIS_INITIALIZED = False
+_REDIS_NEXT_RETRY_AT = 0.0
+_REDIS_RETRY_BACKOFF = 5.0
 _REDIS_LOCK = threading.Lock()
 
+
 def get_redis_client():
-    """Lazily initialize and return Redis client if configured and available."""
-    global _REDIS_CLIENT, _REDIS_INITIALIZED
-    if _REDIS_INITIALIZED:
+    """Lazily initialize and return Redis client if configured and available.
+
+    Retries with exponential backoff (5s -> 60s) if Redis was unreachable on an
+    earlier attempt, instead of permanently disabling L2 for the process lifetime.
+    """
+    global _REDIS_CLIENT, _REDIS_INITIALIZED, _REDIS_NEXT_RETRY_AT, _REDIS_RETRY_BACKOFF
+    if _REDIS_CLIENT is not None:
         return _REDIS_CLIENT
+    if _REDIS_INITIALIZED and time() < _REDIS_NEXT_RETRY_AT:
+        return None
 
     with _REDIS_LOCK:
-        if _REDIS_INITIALIZED:
+        if _REDIS_CLIENT is not None:
             return _REDIS_CLIENT
+        now = time()
+        if _REDIS_INITIALIZED and now < _REDIS_NEXT_RETRY_AT:
+            return None
 
         target_url = REDIS_URL or (RATE_LIMIT_STORAGE_URI if str(RATE_LIMIT_STORAGE_URI).startswith("redis") else "")
         if not target_url:
             _REDIS_INITIALIZED = True
+            _REDIS_NEXT_RETRY_AT = float("inf")
             _REDIS_CLIENT = None
             return None
 
@@ -262,15 +275,19 @@ def get_redis_client():
                 socket_connect_timeout=2.0,
                 health_check_interval=30,
             )
-            # Test ping
             client.ping()
             _REDIS_CLIENT = client
+            _REDIS_INITIALIZED = True
+            _REDIS_NEXT_RETRY_AT = 0.0
+            _REDIS_RETRY_BACKOFF = 5.0
             logger.info("Redis L2 cache connected successfully")
         except Exception as e:
-            logger.warning(f"Redis cache initialization failed, falling back to disk/memory cache: {e}")
+            _REDIS_INITIALIZED = True
             _REDIS_CLIENT = None
+            _REDIS_NEXT_RETRY_AT = now + _REDIS_RETRY_BACKOFF
+            _REDIS_RETRY_BACKOFF = min(60.0, _REDIS_RETRY_BACKOFF * 2.0)
+            logger.warning(f"Redis cache initialization failed, falling back to disk/memory cache (retrying later): {e}")
 
-        _REDIS_INITIALIZED = True
         return _REDIS_CLIENT
 
 

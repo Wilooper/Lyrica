@@ -182,7 +182,7 @@ class UtanetFetcher(BaseFetcher):
             return None
 
         return build_result(
-            source="melon_standalone",
+            source="melon",
             artist=artist,
             title=song,
             lyrics=plain_text,

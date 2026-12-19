@@ -1,8 +1,8 @@
-"""FastAPI dependency helpers: native rate limiting, admin auth, config mode.
+"""FastAPI dependency helpers: native in-process rate limiting.
 
-Deliberately dependency-light: the rate limiter is a small in-process sliding
-window (with an optional Redis backend reusing the existing client) instead of
-pulling in slowapi / fastapi-limiter and their Redis hard dependency.
+Deliberately dependency-light: the rate limiter is a small per-worker sliding
+window instead of pulling in slowapi / fastapi-limiter and their Redis hard
+dependency. For strict multi-worker limits, enforce limits at the reverse proxy.
 """
 
 from __future__ import annotations
@@ -52,6 +52,17 @@ def _is_trusted_proxy(host: str) -> bool:
     return any(addr in net for net in _TRUSTED_PROXIES)
 
 
+def _normalize_ip_key(raw: str) -> str:
+    """Normalize IPv6 addresses to /64 so interface-ID rotation cannot bypass limits."""
+    try:
+        addr = ipaddress.ip_address(raw)
+        if isinstance(addr, ipaddress.IPv6Address):
+            return str(ipaddress.IPv6Network((addr, 64), strict=False))
+        return str(addr)
+    except ValueError:
+        return raw[:_MAX_KEY_LEN]
+
+
 def _client_key(request: Request) -> str:
     """Return a bounded client identifier; only trust X-Forwarded-For from known proxies."""
     peer = (request.client.host if request.client else "") or "unknown"
@@ -60,10 +71,11 @@ def _client_key(request: Request) -> str:
         if forwarded:
             candidate = forwarded.split(",")[0].strip()[:_MAX_KEY_LEN]
             try:
-                return str(ipaddress.ip_address(candidate))
+                ipaddress.ip_address(candidate)
+                return _normalize_ip_key(candidate)
             except ValueError:
                 pass
-    return peer[:_MAX_KEY_LEN]
+    return _normalize_ip_key(peer)
 
 
 def _evict_expired_buckets_locked(cutoff: float) -> None:
@@ -109,16 +121,3 @@ async def rate_limit(request: Request, response: Response) -> None:
     response.headers["X-RateLimit-Limit"] = str(_LIMIT)
     response.headers["X-RateLimit-Remaining"] = str(remaining)
     response.headers["X-RateLimit-Reset"] = str(reset)
-
-
-async def require_admin(request: Request) -> None:
-    """Optional admin guard using a Bearer token (ADMIN_KEY)."""
-    from src.config import ADMIN_KEY
-    import hmac
-
-    if not ADMIN_KEY:
-        raise HTTPException(status_code=403, detail={"message": "admin key not configured"})
-    auth = request.headers.get("authorization", "")
-    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    if not token or not hmac.compare_digest(token, str(ADMIN_KEY)):
-        raise HTTPException(status_code=403, detail={"message": "unauthorized"})

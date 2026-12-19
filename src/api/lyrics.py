@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import weakref
 from datetime import datetime, timezone
 
 from typing import Annotated, Literal
@@ -48,16 +49,16 @@ router = APIRouter()
 logger = get_logger("api.lyrics")
 
 _MAX_CONCURRENT_LOOKUPS = max(1, int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", "30")))
-_LOOKUP_SEMAPHORES: dict[int, asyncio.Semaphore] = {}
+_LOOKUP_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+_BG_TASKS: set[asyncio.Task] = set()
 
 
 def _get_lookup_semaphore() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
-    key = id(loop)
-    sem = _LOOKUP_SEMAPHORES.get(key)
+    sem = _LOOKUP_SEMAPHORES.get(loop)
     if sem is None:
         sem = asyncio.Semaphore(_MAX_CONCURRENT_LOOKUPS)
-        _LOOKUP_SEMAPHORES[key] = sem
+        _LOOKUP_SEMAPHORES[loop] = sem
     return sem
 
 
@@ -317,7 +318,8 @@ async def v2_lyrics(
     )
     try:
         from src.engines import trending_engine
-        country_hdr = (request.headers.get("cf-ipcountry") or "US").strip().upper()
+        trust_proxy = os.getenv("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes")
+        country_hdr = (request.headers.get("cf-ipcountry") or "US").strip().upper() if trust_proxy else "US"
         country_code = country_hdr if len(country_hdr) == 2 and country_hdr.isalpha() else "US"
         trending_engine.record_user_query(_client_key(request), f"{artist} - {song}", country_code)
     except Exception:
@@ -372,7 +374,9 @@ async def v2_lyrics(
                                 logger.debug("SWR refresh failed for %r - %r: %s", artist, song, exc)
 
                 try:
-                    asyncio.get_running_loop().create_task(_swr_refresh())
+                    t = asyncio.get_running_loop().create_task(_swr_refresh())
+                    _BG_TASKS.add(t)
+                    t.add_done_callback(_BG_TASKS.discard)
                 except RuntimeError:
                     pass
             return _etag_response(

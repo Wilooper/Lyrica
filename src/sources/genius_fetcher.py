@@ -33,7 +33,16 @@ import html as _html
 import httpx
 from src.config import GENIUS_TOKEN
 from src.logger import get_logger
-from .base_fetcher import BaseFetcher, ProviderAuthError, ProviderHTTPError, build_result, get_http_client
+from .base_fetcher import (
+    BaseFetcher,
+    ProviderAuthError,
+    ProviderConnectError,
+    ProviderError,
+    ProviderHTTPError,
+    ProviderTimeout,
+    build_result,
+    get_http_client,
+)
 
 logger = get_logger("genius_fetcher")
 
@@ -373,18 +382,20 @@ class GeniusFetcher(BaseFetcher):
                 lyrics=lyrics,
             )
 
-        except asyncio.TimeoutError:
+        except ProviderError:
+            raise
+        except asyncio.TimeoutError as e:
             logger.warning(f"Genius timeout for '{artist} - {song}'")
-            return None
-        except httpx.TimeoutException:
+            raise ProviderTimeout(f"Genius timeout for '{artist} - {song}'") from e
+        except httpx.TimeoutException as e:
             logger.warning(f"Genius HTTP timeout for '{artist} - {song}'")
-            return None
+            raise ProviderTimeout(str(e)) from e
         except httpx.ConnectError as e:
             logger.error(f"Genius connection error: {e}")
-            return None
+            raise ProviderConnectError(str(e)) from e
         except Exception as e:
             logger.error(f"Genius error: {e}")
-            return None
+            raise ProviderError(f"Genius error: {e}") from e
 
     async def _public_search(self, client: httpx.AsyncClient, artist: str, song: str) -> list:
         """

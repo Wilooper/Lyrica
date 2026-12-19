@@ -135,50 +135,97 @@ def load_provider_state_redis(name: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def acquire_probe_lock(name: str, ttl: int = 60) -> bool:
-    """Ensure only one worker probes a provider at a time."""
+_RELEASE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+_SWRR_LUA = """
+local key = KEYS[1]
+local ttl = tonumber(ARGV[1])
+local total = 0
+local best_name = nil
+local best_val = -1e18
+local updates = {}
+for i = 2, #ARGV, 2 do
+  local name = ARGV[i]
+  local w = tonumber(ARGV[i + 1])
+  total = total + w
+  local cur = tonumber(redis.call('HGET', key, name) or '0') + w
+  updates[name] = cur
+  if cur > best_val then
+    best_val = cur
+    best_name = name
+  end
+end
+if best_name then
+  updates[best_name] = updates[best_name] - total
+  for name, val in pairs(updates) do
+    redis.call('HSET', key, name, string.format('%.6f', val))
+  end
+  redis.call('EXPIRE', key, ttl)
+end
+return best_name
+"""
+
+_PROBE_TOKENS: dict[str, str] = {}
+_PROBE_TOKENS_LOCK = threading.Lock()
+
+
+def acquire_probe_lock(name: str, ttl: int = 60, token: Optional[str] = None) -> bool:
+    """Ensure only one worker probes a provider at a time (ownership-tagged)."""
     cli = _redis()
     if cli is None:
         return True
+    tok = token or f"{os.getpid()}:{threading.get_ident()}:{time.time_ns()}"
     try:
-        return bool(cli.set(f"{_PROV_PREFIX}{name}:probe_lock", str(os.getpid()), nx=True, ex=ttl))
+        acquired = bool(cli.set(f"{_PROV_PREFIX}{name}:probe_lock", tok, nx=True, ex=ttl))
+        if acquired:
+            with _PROBE_TOKENS_LOCK:
+                _PROBE_TOKENS[name] = tok
+        return acquired
     except Exception:
-        return True
+        return False
 
 
-def release_probe_lock(name: str) -> None:
+def release_probe_lock(name: str, token: Optional[str] = None) -> None:
+    """Release probe lock only if this worker still owns it."""
     cli = _redis()
-    if cli is None:
+    with _PROBE_TOKENS_LOCK:
+        tok = token or _PROBE_TOKENS.pop(name, None)
+    if cli is None or not tok:
         return
+    key = f"{_PROV_PREFIX}{name}:probe_lock"
     try:
-        cli.delete(f"{_PROV_PREFIX}{name}:probe_lock")
+        eval_fn = getattr(cli, "eval", None)
+        if eval_fn is not None:
+            eval_fn(_RELEASE_LOCK_LUA, 1, key, tok)
+        elif cli.get(key) == tok:
+            cli.delete(key)
     except Exception:
         pass
 
 
 def swrr_next_redis(tier: str, weights: dict[str, float]) -> Optional[str]:
-    """Smooth weighted round-robin step backed by Redis hash ``lyrica:lb:<tier>``."""
+    """Atomic smooth weighted round-robin step backed by Redis hash ``lyrica:lb:<tier>``."""
     cli = _redis()
     if cli is None or not weights:
         return None
     key = f"{_LB_PREFIX}{tier}"
     try:
-        cur_raw = cli.hgetall(key) or {}
-        total = sum(weights.values())
-        best_name = None
-        best_val = -1e18
-        updated: dict[str, str] = {}
-        for name, w in weights.items():
-            cur = float(cur_raw.get(name, 0.0)) + w
-            updated[name] = f"{cur:.6f}"
-            if cur > best_val:
-                best_val = cur
-                best_name = name
-        if best_name is not None:
-            updated[best_name] = f"{(float(updated[best_name]) - total):.6f}"
-            cli.hset(key, mapping=updated)
-            cli.expire(key, 3600)
-        return best_name
+        eval_fn = getattr(cli, "eval", None)
+        if eval_fn is not None:
+            args: list[Any] = [3600]
+            for name, w in weights.items():
+                args.append(name)
+                args.append(float(w))
+            res = eval_fn(_SWRR_LUA, 1, key, *args)
+            if isinstance(res, bytes):
+                return res.decode("utf-8")
+            return str(res) if res is not None else None
+        return None
     except Exception as exc:
         logger.debug("Redis SWRR failed for tier %s: %s", tier, exc)
         return None

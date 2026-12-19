@@ -30,15 +30,26 @@ def _load_or_create_admin_key() -> str:
     generated = secrets.token_urlsafe(32)
     try:
         os.makedirs(LYRICA_DATA_DIR, exist_ok=True)
-        with open(key_file, "w", encoding="utf-8") as f:
-            f.write(generated)
+        # Atomic exclusive create prevents two workers starting together from overwriting each other.
+        fd = os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         try:
-            os.chmod(key_file, 0o600)
+            os.write(fd, generated.encode("utf-8"))
+        finally:
+            os.close(fd)
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            print(f"[Lyrica] Generated ADMIN_KEY (saved to {key_file}): {generated}")
+        return generated
+    except FileExistsError:
+        try:
+            with open(key_file, "r", encoding="utf-8") as f:
+                val = f.read().strip()
+            if val:
+                return val
         except OSError:
             pass
-        print(f"[Lyrica] Generated ADMIN_KEY (saved to {key_file}): {generated}")
     except OSError:
-        print(f"[Lyrica] Generated ephemeral ADMIN_KEY: {generated}")
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            print(f"[Lyrica] Generated ephemeral ADMIN_KEY: {generated}")
     return generated
 
 

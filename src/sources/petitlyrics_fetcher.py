@@ -35,9 +35,9 @@ class PetitLyricsFetcher(BaseFetcher):
     regions = ("JP",)
     scripts = ("kana", "han")
 
-    async def _search(self, client, artist: str, song: str) -> list[dict]:
-        resp = await client.get(_SEARCH_URL, params={"title": song, "artist": artist})
-        if resp.status_code != 200:
+    async def _search(self, artist: str, song: str) -> list[dict]:
+        resp = await self.http_get(_SEARCH_URL, params={"title": song, "artist": artist}, allow_404=True)
+        if resp.status_code == 404:
             return []
         seen: set[str] = set()
         out: list[dict] = []
@@ -53,10 +53,9 @@ class PetitLyricsFetcher(BaseFetcher):
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch plain lyrics for ``artist`` - ``song`` from PetitLyrics."""
-        client = get_http_client()
         logger.info("[petitlyrics_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(client, artist, song))[:_MAX_CANDIDATES]:
+        for cand in (await self._search(artist, song))[:_MAX_CANDIDATES]:
             resp = await self.http_get(_LYRICS_URL.format(id=cand["id"]), allow_404=True)
             if resp.status_code == 404:
                 continue

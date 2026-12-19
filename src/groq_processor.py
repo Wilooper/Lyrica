@@ -176,8 +176,8 @@ def _validate_output(input_lines: list[str], output_text: str) -> Optional[list[
     if len(output_lines) == len(input_lines):
         return output_lines
 
-    # Try stripping empty trailing/leading lines
-    cleaned = [line for line in output_lines if line.strip() or True]
+    # Strip only empty leading/trailing lines (preserve blank stanza lines inside)
+    cleaned = list(output_lines)
     # Remove only truly empty leading/trailing
     while cleaned and not cleaned[0].strip():
         cleaned.pop(0)

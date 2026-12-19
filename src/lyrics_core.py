@@ -233,6 +233,12 @@ def _source_matches(record: dict | None, sequence, pass_param: bool) -> bool:
 
 
 _BG_REFRESH_SEMAPHORES: dict[int, asyncio.Semaphore] = {}
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+def _track_task(task: asyncio.Task) -> None:
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
 _BG_REFRESH_MAX = max(1, int(os.getenv("LYRICA_BG_REFRESH_MAX", "4")))
 
 
@@ -314,7 +320,7 @@ def _trigger_background_upgrade(
         background_tasks.add_task(_async_worker)
     else:
         try:
-            asyncio.get_running_loop().create_task(_async_worker())
+            _track_task(asyncio.get_running_loop().create_task(_async_worker()))
         except RuntimeError:
             pass
 
@@ -364,11 +370,11 @@ async def _get_raw_lyrics_async(
     lower_tier_fallback = (cached_rec["result"], cached_rec.get("tier") or "plain") if (cached_rec and _source_matches(cached_rec, sequence, pass_param)) else None
     upgrade_marker = f"{target_key}:tier:{wanted}"
 
-    if lower_tier_fallback and negative_cache.get(upgrade_marker):
+    if lower_tier_fallback and await asyncio.to_thread(negative_cache.get, upgrade_marker):
         return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
 
     neg_write_scope, neg_read_scopes = _negative_scopes(timestamps, word_level, syllabus, pass_param)
-    if _negative_hit(target_key, neg_read_scopes):
+    if await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
         if lower_tier_fallback:
             return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
         return None, None, target_key, {"outcome": "not_found"}
@@ -379,7 +385,7 @@ async def _get_raw_lyrics_async(
             rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
             if rec and _source_matches(rec, sequence, pass_param):
                 return rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}
-            if _negative_hit(target_key, neg_read_scopes):
+            if await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
                 return None, None, target_key, {"outcome": "not_found"}
             return None, None, target_key, {"outcome": "incomplete"}
 
@@ -387,7 +393,7 @@ async def _get_raw_lyrics_async(
         rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
         if rec and _source_matches(rec, sequence, pass_param) and tier_rank(rec.get("tier")) >= tier_rank(wanted):
             return rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}
-        if not rec and _negative_hit(target_key, neg_read_scopes):
+        if not rec and await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
             return None, None, target_key, {"outcome": "not_found"}
 
         meta: dict = {}
@@ -437,11 +443,11 @@ async def _get_raw_lyrics_async(
                 except Exception as exc:
                     logger.warning("Raw cache save failed for %r - %r: %s", artist, song, exc)
             if tier_rank(detected) < tier_rank(wanted) and _miss_is_definitive(meta):
-                negative_cache.set(upgrade_marker, "tier_unavailable")
+                await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
             return result, detected, save_key, meta
 
         if meta.get("outcome") == "not_found" and not lower_tier_fallback:
-            negative_cache.set(_negative_key(target_key, neg_write_scope), "not_found")
+            await asyncio.to_thread(negative_cache.set, _negative_key(target_key, neg_write_scope), "not_found")
         elif meta.get("outcome") == "error":
             logger.warning(
                 "All providers errored for %r - %r (attempts=%s, errors=%s)",
@@ -453,7 +459,7 @@ async def _get_raw_lyrics_async(
 
         if lower_tier_fallback:
             if _miss_is_definitive(meta):
-                negative_cache.set(upgrade_marker, "tier_unavailable")
+                await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
             return lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta
         return None, None, target_key, meta
 

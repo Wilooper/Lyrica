@@ -81,7 +81,7 @@ def redact(value) -> str:
 _RPM_ATTR = {
     "genius": "genius_rpm",
     "lrclib": "lrclib_rpm",
-    "youtube": "youtube_rpm",
+    "ytmusic": "youtube_rpm",
     "netease": "netease_rpm",
     "megalobiz": "megalobiz_rpm",
     "musixmatch": "musixmatch_rpm",
@@ -345,6 +345,8 @@ class _ProviderState:
                 self.state = "probing"
                 self.since = now
             if self.state == "suspect":
+                if not self.suspect_probing:
+                    _trigger_suspect_probes(self.name)
                 return False, "suspect"
             if self.state == "probing" and not allow_probing:
                 if not self.probe_inflight:
@@ -404,6 +406,7 @@ class _ProviderState:
         from_probe: bool = False,
     ) -> None:
         now = time.time()
+        should_flush = False
         should_spawn_suspect = False
         should_spawn_gone_probe = False
         max_strikes = _cfg_int("LYRICA_MAX_STRIKES", "max_strikes", 5)
@@ -458,10 +461,8 @@ class _ProviderState:
                         self.recovery_ok_counter = 0
 
                 self._persist_locked()
-                _schedule_disk_flush()
-                return
-
-            if outcome == "limited":
+                should_flush = True
+            elif outcome == "limited":
                 delay = retry_after if (retry_after and retry_after > 0) else 60.0
                 self.cooldown_until = max(self.cooldown_until, now + delay)
                 self.effective_rpm = max(1, self.effective_rpm // 2)
@@ -469,10 +470,8 @@ class _ProviderState:
                 self._recompute_bucket_locked()
                 self.last_error = f"rate_limited (429, cooldown {int(delay)}s)"
                 self._persist_locked()
-                _schedule_disk_flush()
-                return
-
-            if outcome == "gone":
+                should_flush = True
+            elif outcome == "gone":
                 self.errors += 1
                 self.gone_count += 1
                 self.gone_minutes.add(int(now // 60))
@@ -482,29 +481,30 @@ class _ProviderState:
                 elif self.gone_count >= 5 and len(self.gone_minutes) >= 2 and self.state in ("healthy", "degraded"):
                     should_spawn_gone_probe = True
                 self._persist_locked()
-                if should_spawn_gone_probe:
-                    _trigger_gone_probe(self.name, hold_404)
-                return
+            else:
+                # "fail" or "auth"
+                self.errors += 1
+                if outcome == "auth":
+                    logger.error("Provider %s credential invalid (HTTP %s)", self.name, status or 401)
+                self.last_error = redact(error or (f"HTTP {status}" if status else "transport failure"))[:200]
+                self.window.append("fail")
+                self.health_window.append("fail")
 
-            # "fail" or "auth"
-            self.errors += 1
-            if outcome == "auth":
-                logger.error("Provider %s credential invalid (HTTP %s)", self.name, status or 401)
-            self.last_error = redact(error or (f"HTTP {status}" if status else "transport failure"))[:200]
-            self.window.append("fail")
-            self.health_window.append("fail")
+                if self.state == "probing" and from_probe:
+                    self._handle_probe_failure_locked(now, max_strikes, max_hold, reason=self.last_error)
+                elif self.state in ("healthy", "degraded"):
+                    if len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
+                        self._transition_locked("suspect", now, self.last_error)
+                        should_spawn_suspect = True
+                    else:
+                        self._transition_locked("degraded", now, self.last_error)
 
-            if self.state == "probing" and from_probe:
-                self._handle_probe_failure_locked(now, max_strikes, max_hold, reason=self.last_error)
-            elif self.state in ("healthy", "degraded"):
-                if len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
-                    self._transition_locked("suspect", now, self.last_error)
-                    should_spawn_suspect = True
-                else:
-                    self._transition_locked("degraded", now, self.last_error)
+                self._persist_locked()
 
-            self._persist_locked()
-
+        if should_flush:
+            _schedule_disk_flush()
+        if should_spawn_gone_probe:
+            _trigger_gone_probe(self.name, hold_404)
         if should_spawn_suspect:
             _trigger_suspect_probes(self.name)
 
@@ -541,9 +541,10 @@ class _ProviderState:
         # Wrong-song rejection still proves the provider responded cleanly.
         self.record_outcome("ok", 0.0, not_found=False)
 
-    def record_aborted(self) -> None:
-        with self.lock:
-            self.probe_inflight = False
+    def record_aborted(self, *, from_probe: bool = False) -> None:
+        if from_probe:
+            with self.lock:
+                self.probe_inflight = False
 
     def health_factor_locked(self) -> float:
         if not self.health_window:
@@ -623,11 +624,16 @@ def _ensure_disk_loaded() -> None:
         return
     _DISK_LOADED = True
     saved = load_all_disk()
+    suspect_names: list[str] = []
     for name, data in saved.items():
         if isinstance(data, dict):
             st = get_state(name)
             with st.lock:
                 st._apply_persisted_locked(data)
+                if st.state == "suspect":
+                    suspect_names.append(name)
+    for name in suspect_names:
+        _trigger_suspect_probes(name)
 
 
 def get_state(name: str) -> _ProviderState:
@@ -807,19 +813,24 @@ def _trigger_suspect_probes(name: str) -> None:
         win_size = _cfg_int("LYRICA_WINDOW_SIZE", "window_size", 10)
         hold_secs = _configured_hold_seconds(name)
         try:
-            for _ in range(win_size):
-                if get_state(name).state != "suspect":
-                    return
-                if _run_canary_once(name):
-                    return
-                time.sleep(interval)
-            # 10 of 10 probes failed -> held
-            now = time.time()
-            with st.lock:
-                if st.state == "suspect":
-                    st.hold_until = now + hold_secs
-                    st._transition_locked("held", now, st.last_error or "suspect probes failed")
-                    st._persist_locked()
+            if not acquire_probe_lock(name):
+                return
+            try:
+                for _ in range(win_size):
+                    if get_state(name).state != "suspect":
+                        return
+                    if _run_canary_once(name):
+                        return
+                    time.sleep(interval)
+                # 10 of 10 probes failed -> held
+                now = time.time()
+                with st.lock:
+                    if st.state == "suspect":
+                        st.hold_until = now + hold_secs
+                        st._transition_locked("held", now, st.last_error or "suspect probes failed")
+                        st._persist_locked()
+            finally:
+                release_probe_lock(name)
         finally:
             with st.lock:
                 st.suspect_probing = False

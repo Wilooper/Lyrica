@@ -341,20 +341,22 @@ pre{background:var(--card);border:1px solid var(--border);padding:10px;border-ra
 <pre id="logs">Loading...</pre>
 <script>
 const K='lyrica_admin_key';
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function askKey(force){let k=sessionStorage.getItem(K);if(!k||force){k=prompt('Enter Lyrica ADMIN_KEY:')||'';if(k)sessionStorage.setItem(K,k);}return k;}
 async function api(path,method='GET'){const k=askKey(false);const r=await fetch(path,{method,headers:{'Authorization':'Bearer '+k}});if(r.status===401||r.status===403){sessionStorage.removeItem(K);throw new Error('Unauthorized');}return r.json();}
-async function act(p,a){await api(`/admin/providers/${p}/${a}`,'POST');refresh();}
+async function act(p,a){await api(`/admin/providers/${encodeURIComponent(p)}/${encodeURIComponent(a)}`,'POST');refresh();}
 async function refresh(){try{
   const d=await api('/admin/status.json');
   document.getElementById('meta').textContent=`v${d.version} | profile=${d.profile.name} | uptime=${d.uptime_s}s | redis=${d.redis}`;
   const c=d.cache,idx=d.index;
   document.getElementById('cards').innerHTML=`
-    <div class="card"><b>L1 Cache</b><div>${(c.l1_bytes/1048576).toFixed(2)} / ${(c.l1_max_bytes/1048576).toFixed(0)} MB</div><div style="color:var(--muted)">entries=${c.l1_entries} evictions=${c.l1_evictions}</div></div>
-    <div class="card"><b>Provider Index</b><div>${idx.mode} (${idx.total_rows} rows)</div><div style="color:var(--muted)">tracked=${Object.keys(idx.providers||{}).length} providers</div></div>
-    <div class="card"><b>Profile</b><div>${d.profile.name} (${d.profile.reason})</div><div style="color:var(--muted)">conc=${d.profile.lookup_concurrency} workers=${d.profile.workers}</div></div>`;
+    <div class="card"><b>L1 Cache</b><div>${(c.l1_bytes/1048576).toFixed(2)} / ${(c.l1_max_bytes/1048576).toFixed(0)} MB</div><div style="color:var(--muted)">entries=${Number(c.l1_entries)||0} evictions=${Number(c.l1_evictions)||0}</div></div>
+    <div class="card"><b>Provider Index</b><div>${esc(idx.mode)} (${Number(idx.total_rows)||0} rows)</div><div style="color:var(--muted)">tracked=${Object.keys(idx.providers||{}).length} providers</div></div>
+    <div class="card"><b>Profile</b><div>${esc(d.profile.name)} (${esc(d.profile.reason)})</div><div style="color:var(--muted)">conc=${Number(d.profile.lookup_concurrency)||0} workers=${Number(d.profile.workers)||0}</div></div>`;
   const rows=Object.entries(d.providers||{}).map(([n,p])=>{
     const hold=p.hold_until>0?` (${Math.max(0,Math.round(p.hold_until-Date.now()/1000))}s)`:'';
-    return `<tr><td><b>${n}</b></td><td class="s-${p.state}">${p.state}${hold}</td><td>${p.weight}</td><td>${p.headroom}</td><td>${p.p50_ms} / ${p.p95_ms} ms</td><td>${p.strikes}</td><td style="color:var(--muted)">${p.last_error||'-'}</td><td><button onclick="act('${n}','hold')">Hold</button><button onclick="act('${n}','release')">Release</button><button onclick="act('${n}','${p.disabled?'enable':'disable'}')">${p.disabled?'Enable':'Disable'}</button></td></tr>`;
+    const en=esc(n),es=esc(p.state),ea=p.disabled?'enable':'disable';
+    return `<tr><td><b>${en}</b></td><td class="s-${es}">${es}${esc(hold)}</td><td>${Number(p.weight)||0}</td><td>${Number(p.headroom)||0}</td><td>${Number(p.p50_ms)||0} / ${Number(p.p95_ms)||0} ms</td><td>${Number(p.strikes)||0}</td><td style="color:var(--muted)">${esc(p.last_error||'-')}</td><td><button onclick="act(this.dataset.p,'hold')" data-p="${en}">Hold</button><button onclick="act(this.dataset.p,'release')" data-p="${en}">Release</button><button onclick="act(this.dataset.p,'${ea}')" data-p="${en}">${p.disabled?'Enable':'Disable'}</button></td></tr>`;
   }).join('');
   document.getElementById('provs').innerHTML=rows;
   document.getElementById('logs').textContent=(d.recent_logs||[]).map(l=>`${l.ts} [${l.level}] ${l.logger}: ${l.message}`).join('\\n')||'No recent warnings/errors.';

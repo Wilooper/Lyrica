@@ -162,8 +162,40 @@ def _cmd_import(args: argparse.Namespace) -> int:
         print(f"Archive not found: {in_path}", file=sys.stderr)
         return 1
 
+    _MAX_MEMBER_BYTES = 64 * 1024 * 1024
+    _MAX_TOTAL_BYTES = 256 * 1024 * 1024
+    _ALLOWED_FILES = {"manifest.json", "provider_index.sqlite", "provider_state.json", ".lyrica.config"}
+
+    def _is_allowed_member(name: str) -> bool:
+        if name in _ALLOWED_FILES:
+            return True
+        if name.startswith("cache_data/") and name.endswith(".json"):
+            rest = name[len("cache_data/"):]
+            return bool(rest) and "/" not in rest and "\\" not in rest and ".." not in rest
+        return False
+
+    members: dict[str, bytes] = {}
+    total_read = 0
     with tarfile.open(in_path, "r:gz") as tf:
-        members = {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile()}
+        for m in tf.getmembers():
+            if not m.isfile():
+                continue
+            if not _is_allowed_member(m.name):
+                print(f"Rejected disallowed archive member: {m.name}", file=sys.stderr)
+                return 1
+            if m.size < 0 or m.size > _MAX_MEMBER_BYTES:
+                print(f"Archive member exceeds size limit: {m.name} ({m.size} bytes)", file=sys.stderr)
+                return 1
+            total_read += m.size
+            if total_read > _MAX_TOTAL_BYTES:
+                print("Archive exceeds total extracted size limit", file=sys.stderr)
+                return 1
+            fh = tf.extractfile(m)
+            if fh is not None:
+                members[m.name] = fh.read(_MAX_MEMBER_BYTES + 1)
+                if len(members[m.name]) > _MAX_MEMBER_BYTES:
+                    print(f"Archive member exceeded size limit during read: {m.name}", file=sys.stderr)
+                    return 1
 
     if "manifest.json" not in members:
         print("Invalid archive: missing manifest.json", file=sys.stderr)

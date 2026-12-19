@@ -33,9 +33,11 @@ class QQMusicFetcher(BaseFetcher):
     regions = ("CN",)
     scripts = ("han",)
 
-    async def _search_smartbox(self, client, query: str) -> list[dict]:
-        resp = await client.get(_SMARTBOX_URL, params={"key": query, "format": "json"}, headers=_HEADERS)
-        if resp.status_code != 200:
+    async def _search_smartbox(self, query: str) -> list[dict]:
+        resp = await self.http_get(
+            _SMARTBOX_URL, params={"key": query, "format": "json"}, headers=_HEADERS, allow_404=True
+        )
+        if resp.status_code == 404:
             return []
         try:
             items = resp.json().get("data", {}).get("song", {}).get("itemlist", [])
@@ -49,14 +51,14 @@ class QQMusicFetcher(BaseFetcher):
                         "album": "", "duration_ms": None})
         return out[:_MAX_RESULTS]
 
-    async def _search_musicu(self, client, query: str) -> list[dict]:
+    async def _search_musicu(self, query: str) -> list[dict]:
         body = {
             "comm": {"ct": 19, "cv": 1859, "uin": "0"},
             "req": {"method": "DoSearchForQQMusicDesktop", "module": "music.search.SearchCgiService",
                     "param": {"num_per_page": _MAX_RESULTS, "page_num": 1, "query": query, "search_type": 0}},
         }
-        resp = await client.post(_MUSICU_URL, json=body, headers=_HEADERS)
-        if resp.status_code != 200:
+        resp = await self.http_post(_MUSICU_URL, json=body, headers=_HEADERS, allow_404=True)
+        if resp.status_code == 404:
             return []
         try:
             songs = resp.json().get("req", {}).get("data", {}).get("body", {}).get("song", {}).get("list", []) or []
@@ -75,11 +77,10 @@ class QQMusicFetcher(BaseFetcher):
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch lyrics for ``artist`` - ``song`` from QQ Music."""
-        client = get_http_client()
         query = f"{song} {artist}".strip()
         logger.info("[qqmusic_fetcher] searching: %s", query)
 
-        candidates = await self._search_smartbox(client, query) or await self._search_musicu(client, query)
+        candidates = await self._search_smartbox(query) or await self._search_musicu(query)
         for cand in candidates[:_MAX_CANDIDATES]:
             resp = await self.http_get(
                 _LYRIC_URL,

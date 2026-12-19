@@ -107,6 +107,7 @@ async def _lifespan(app: FastAPI):
     if do_warmup:
         task = asyncio.create_task(asyncio.wait_for(_startup_warmup(), timeout=5.0))
         app.state._warmup_task = task
+        task.add_done_callback(lambda _t: setattr(app.state, "_warmup_task", None))
     try:
         yield
     finally:

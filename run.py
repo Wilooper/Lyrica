@@ -13,14 +13,10 @@ def _has_mod(name: str) -> bool:
 
 
 if __name__ == "__main__":
-    debug = (
-        os.getenv("LYRICA_DEBUG", "").lower() == "true"
-        or os.getenv("FLASK_DEBUG", "false").lower() == "true"
-    )
+    debug = os.getenv("LYRICA_DEBUG", "false").lower() == "true"
     port = int(os.getenv("PORT", 7860))
     log_level = os.getenv("LOG_LEVEL", "WARNING").strip().lower()
     access_log = log_level in ("info", "debug")
-    limit_conc = int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", "30")) * 2
 
     kwargs: dict = {
         "host": "0.0.0.0",
@@ -29,7 +25,6 @@ if __name__ == "__main__":
         "access_log": access_log,
         "timeout_keep_alive": 30,
         "backlog": 2048,
-        "limit_concurrency": limit_conc if not debug else None,
         "loop": "uvloop" if _has_mod("uvloop") else "asyncio",
         "http": "httptools" if _has_mod("httptools") else "h11",
     }

@@ -48,7 +48,13 @@ from src.config import (
 )
 from src.logger import get_logger
 from src.proxy_manager import get_proxy_manager
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import (
+    BaseFetcher,
+    ProviderConnectError,
+    ProviderError,
+    ProviderTimeout,
+    build_result,
+)
 
 logger = get_logger("apple_music_fetcher")
 
@@ -969,19 +975,21 @@ class AppleMusicFetcher(BaseFetcher):
                 )
                 return result
 
-        except asyncio.TimeoutError:
+        except ProviderError:
+            raise
+        except asyncio.TimeoutError as e:
             logger.warning(f"Apple Music timeout for '{artist} - {song}'")
-            return None
-        except httpx.TimeoutException:
+            raise ProviderTimeout(f"Apple Music timeout for '{artist} - {song}'") from e
+        except httpx.TimeoutException as e:
             logger.warning(f"Apple Music HTTP timeout for '{artist} - {song}'")
-            return None
+            raise ProviderTimeout(str(e)) from e
         except httpx.ConnectError as e:
             logger.error(f"Apple Music connection error: {e}")
             if proxy:
                 get_proxy_manager().mark_failure(proxy)
-            return None
+            raise ProviderConnectError(str(e)) from e
         except Exception as e:
             logger.error(f"Apple Music error: {e}")
             if proxy:
                 get_proxy_manager().mark_failure(proxy)
-            return None
+            raise ProviderError(f"Apple Music error: {e}") from e
