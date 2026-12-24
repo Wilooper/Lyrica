@@ -1,50 +1,74 @@
-# Self-Hosting Lyrica
+# Self-Hosting Guide
 
-Lyrica runs with **zero required configuration** (no `.env`, no Redis, no tokens). It listens on port `7860` by default and stores all persistent state (disk cache, SQLite routing index, provider health, auto-generated `admin_key`) in `LYRICA_DATA_DIR` (`./data` locally, `/data` in Docker).
+Lyrica is designed to be simple to self-host on a single small container (512 MB RAM is comfortable for 10–20 daily users / ~250 req/hr peaks) or scale out with Redis.
 
----
-
-## 1. Local Python (`pip` + `python run.py`)
+## 1. Initialize with the CLI Wizard
 
 ```bash
-git clone https://github.com/Wilooper/Lyrica.git
-cd Lyrica
-pip install -r requirements.txt
-python run.py
+python -m src.cli init
 ```
 
-Optional interactive setup wizard and diagnostics:
-```bash
-python -m src.cli init          # creates .env (mode 600) and .lyrica.config
-python -m src.cli doctor        # checks Python, packages, disk, Redis, tokens, reachability
-```
+The wizard writes `.env` (mode `0o600` when supported) and `.lyrica.config` without echoing `ADMIN_KEY` to stdout.
 
----
-
-## 2. Docker Minimal (Single Container)
+Validate your configuration at any time:
 
 ```bash
-docker compose -f docker-compose.minimal.yml up -d
+python -m src.cli check
+python -m src.cli doctor
 ```
 
-- Exposes `http://localhost:7860`
-- Mounts `/data` on a named volume (`lyrica-data`) with `read_only: true`
-- Auto-detects hardware profile (`low` < 512 MB, `balanced` < 2 GB, `high` >= 2 GB)
+## 2. Choose Your Deployment Footprint
 
----
+| Footprint | RAM | Command | Persistence |
+|-----------|-----|---------|-------------|
+| Minimal single container (no Redis) | 256–512 MB | `docker compose -f docker-compose.minimal.yml up -d` | Docker volume `/data` |
+| Production Compose + Redis L2 | 512 MB–1 GB | `docker compose --profile redis up -d` | `/data` + `redis-data` volumes |
+| Local Python (`LYRICA_PROFILE=low`) | ~57–71 MB baseline RSS | `LYRICA_PROFILE=low WEB_CONCURRENCY=1 python run.py` | `./data` |
 
-## 3. Docker + Redis (Multi-Worker / Shared L2 Cache)
+See [Docker Deployment](../deployment/docker.md) and [Cloud Deployment](../deployment/cloud.md) for full templates and caveats.
+
+## 3. Data Directory (`LYRICA_DATA_DIR`)
+
+All persistent local state lives under a single directory (`./data` locally, `/data` in Docker):
+
+- `cache_data/` — L3 disk JSON lyrics cache (and `negative_cache/`, `translations/`)
+- `provider_index.sqlite` — SQLite WAL provider routing index (routing pointers/stats only, never lyrics)
+- `provider_state.json` — persisted provider health/hold state
+- `admin_key` — auto-generated `ADMIN_KEY` (mode `0o600`, created atomically with `O_CREAT | O_EXCL`)
+
+## 4. Backup & Restore
+
+Export state and configuration into a checksum-verified archive:
 
 ```bash
-docker compose --profile redis up -d
+python -m src.cli export lyrica-backup.tar.gz
 ```
 
-Set `REDIS_URL=redis://redis:6379/0` in `.env` (or environment). Compose configures Redis with `--maxmemory-policy volatile-lru` so cache entries evict safely while persistent `lyrica:prov:*` provider health/hold state is preserved.
+Restore from an archive (validates `manifest.json` structure and exact SHA-256 checksum coverage for every extracted member):
 
----
+```bash
+python -m src.cli import lyrica-backup.tar.gz
+```
 
-## Serverless / Read-Only Filesystems (Vercel, etc.)
+## 5. Cache Schema Migration
 
-Serverless platforms have no persistent local disk:
-1. Set `REDIS_URL` (e.g. Upstash) so L2 cache, provider state, and the routing index (which falls back from SQLite to Redis hashes `lyrica:idx:*`) persist across invocations.
-2. Background tasks (startup warm-up, stale-while-revalidate refresh, batched index writes) may be cut short when the function freezes.
+After upgrading Lyrica across a `CACHE_VERSION` bump (currently `v8`):
+
+```bash
+python -m src.cli migrate-cache
+```
+
+## 6. Monitoring & Admin Access
+
+Retrieve your auto-generated admin key from `$LYRICA_DATA_DIR/admin_key` (or set `ADMIN_KEY` in `.env`), then authenticate via header (never `?key=` in URLs):
+
+```bash
+curl -H "Authorization: Bearer $ADMIN_KEY" http://localhost:7860/admin/status.json
+curl -H "X-ADMIN-KEY: $ADMIN_KEY" http://localhost:7860/admin/doctor
+```
+
+Optional Prometheus metrics (`LYRICA_METRICS=true`):
+
+```bash
+curl -H "Authorization: Bearer $ADMIN_KEY" http://localhost:7860/metrics
+```

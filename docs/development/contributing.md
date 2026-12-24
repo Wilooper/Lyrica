@@ -1,81 +1,37 @@
-# Contributing to Lyrica
+# Contributing
 
-Thank you for your interest in contributing to **Lyrica**! We welcome bug fixes, documentation improvements, new provider integrations, and performance optimizations.
+Thanks for contributing to Lyrica! Please follow these repository conventions so reviews stay fast and reliable.
 
----
+## Core Conventions
 
-## Code of Conduct
+1. **Async-native HTTP**: Always use `httpx` via `get_http_client()` or `BaseFetcher.http_get()` / `http_post()` (one pooled `AsyncClient` per event loop). Never use `requests` or `bs4` in `src/`.
+2. **Typed provider errors**: Fetchers return `None` **only** for a clean "song not found". Transport, HTTP, auth, rate-limit, and parse failures must raise `ProviderError` subclasses (`ProviderTimeout`, `ProviderConnectError`, `ProviderHTTPError`, `ProviderRateLimited`, `ProviderAuthError`, `ProviderBadResponse`).
+3. **One load-balancing & health system**: Extend `src/core/providers.py` (and `src/core/provider_store.py` for persistence). Do not introduce a separate circuit breaker or load balancer.
+4. **Fail open on storage**: Redis/disk/SQLite failures must log and fall back to local state rather than failing user requests.
+5. **Security first**:
+   - Never accept `?key=` in URLs; admin auth uses `Authorization: Bearer` or `X-ADMIN-KEY`.
+   - Never accept secrets/proxy credentials in query parameters.
+   - Redact credentials in logs via `providers.redact()`.
+   - Use parameterized SQLite queries and hardened XML/HTML parsers (`HTMLParser`, `selectolax`, or `lxml` with `resolve_entities=False, no_network=True`).
 
-All contributors and participants are expected to adhere to our [Code of Conduct](https://github.com/Wilooper/Lyrica/blob/main/CODE_OF_CONDUCT.md). Please treat others with respect and constructive collaboration.
+## Adding a New Lyrics Fetcher
 
----
+1. Create `src/sources/<name>_fetcher.py` subclassing `BaseFetcher`.
+2. Declare:
+   - `source_name` (exact match to `_SOURCE_BY_ID` in `src/fetch_controller.py`)
+   - `tiers` (best first, subset of `("syllable", "word", "line", "plain")`)
+   - `not_found_is_404` and `cost_per_fetch` as appropriate
+3. Implement `async def fetch(self, artist: str, song: str, timestamps: bool = False)` (and optional `fetch_by_id()`), using `self.http_get()` / `self.http_post()` and `build_result()`.
+4. URL-encode dynamic path segments with `urllib.parse.quote(..., safe="")`.
+5. Register the fetcher in `src/sources/__init__.py` and assign a canonical ID in `src/fetch_controller.py` (`_SOURCE_BY_ID`).
+6. Add mocked unit tests in `Test/` (never rely on live third-party APIs in default pytest runs).
 
-## Development Workflow
+## Before Opening a Pull Request
 
-1. **Fork the Repository**: Create a personal fork on GitHub.
-2. **Clone and Branch**:
-   ```bash
-   git clone https://github.com/YOUR_USERNAME/Lyrica.git
-   cd Lyrica
-   git checkout -b feature/your-feature-name
-   ```
-3. **Set Up Virtual Environment**:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # Windows: .\venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
-4. **Implement and Test**: Write your code and ensure all tests pass:
-   ```bash
-   python Test/run_all_tests.py
-   ```
-5. **Submit a Pull Request**: Push your branch to GitHub and open a Pull Request against `main`.
+```bash
+python scripts/quality.py
+python scripts/dump_openapi.py   # only if you changed API routes/schemas
+python scripts/verify_docs.py    # if you edited markdown docs
+```
 
----
-
-## Core Coding Conventions
-
-Please follow these established repository standards:
-
-1. **Async Non-Blocking Pattern**:
-   - All network calls must use `httpx.AsyncClient` or the shared client from `get_http_client()`.
-   - Never use `requests` or blocking socket I/O in provider pathways.
-   - Never introduce heavy HTML parsing libraries (`bs4`) into fast runtime paths. Use linear tag-depth tracking or regex.
-
-2. **Standardized Response Shapes**:
-   - Always return dictionaries constructed with `build_result()` from `src/sources/base_fetcher.py`.
-   - Maintain the standard `{"status": "success", "data": {...}}` response envelope.
-
-3. **Multi-Tier Caching**:
-   - Ensure new query parameters are incorporated into `make_cache_key()` in `src/cache.py` to prevent cache collision across differing request configurations.
-
----
-
-## Adding a New Lyrics Provider
-
-To integrate a new lyrics source:
-
-1. **Create the Fetcher**: Add `src/sources/yourprovider_fetcher.py` inheriting from `BaseFetcher`:
-   ```python
-   from .base_fetcher import BaseFetcher, build_result, get_http_client
-
-   class YourProviderFetcher(BaseFetcher):
-       source_name = "yourprovider"
-
-       async def fetch(self, artist: str, song: str, timestamps: bool = False):
-           client = get_http_client()
-           # Implement fetch logic
-           return build_result(
-               source=self.source_name,
-               artist=artist,
-               title=song,
-               lyrics=lyrics_text,
-               hasTimestamps=timestamps,
-           )
-   ```
-2. **Register the Source**:
-   - Import your fetcher in `src/fetch_controller.py`.
-   - Assign a new integer source ID in the provider registry.
-   - Update fallback phase lists.
-3. **Add Tests**: Write unit and integration assertions in `Test/`.
-4. **Update Documentation**: Add your provider to `docs/providers/overview.md`.
+Keep commits focused, avoid committing `.env`, `data/`, `cache_data/`, logs, or editor files, and follow the [Testing Guide](testing.md).

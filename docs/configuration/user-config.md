@@ -1,83 +1,84 @@
 # User Configuration (`.lyrica.config`)
 
-In addition to environment variables, Lyrica supports fine-grained application preferences through a `.lyrica.config` file in standard INI format.
+`.lyrica.config` is an optional INI file for user-facing defaults and `[providers]` tuning. Environment variables always override values in `.lyrica.config`.
 
----
-
-## Configuration Hierarchy
-
-Lyrica resolves settings using a strict 3-tier hierarchy:
-
-```mermaid
-graph TD
-    Query["1. Query Parameters (e.g. ?fast=true&sequence=genius)"] --> Config["2. User Config File (.lyrica.config)"]
-    Config --> Defaults["3. Hardcoded System Defaults"]
-
-    style Query fill:#4caf50,stroke:#388e3c,color:#fff
-    style Config fill:#2196f3,stroke:#1976d2,color:#fff
-    style Defaults fill:#9e9e9e,stroke:#616161,color:#fff
-```
-
-1. **Query Parameters**: Explicit request parameters *always* take highest precedence.
-2. **`.lyrica.config`**: Overrides system defaults for all requests where parameters are omitted.
-3. **Hardcoded Defaults**: Built-in fallback behavior.
-
----
-
-## Example `.lyrica.config` File
-
-Create a file named `.lyrica.config` in your project root:
-
-```ini
-[defaults]
-# Default source to query first when sequence is omitted
-default_source = lrclib
-
-# Comma-separated default source sequence
-# YouTube Music is temporarily disabled and is omitted.
-# Musixmatch and Apple Music are skipped automatically when their tokens are unset.
-sequence = lrclib,lrcmux,genius,netease,megalobiz,musixmatch,apple_music
-
-# Default modes when omitted from request query params
-fast_mode = false
-timestamps = false
-word_level = false
-syllabus = false
-mood = false
-metadata = false
-
-# Default translation settings
-translate = false
-romanize = false
-language = en
-
-[cache]
-# Default TTL for cache in seconds (86400 = 24 hours)
-ttl = 86400
-
-# Enable in-memory L1 cache
-memory_cache = true
-
-[sources]
-# Disable specific sources entirely across the server
-disable_genius = false
-# YouTube Music is temporarily disabled globally; reserved for the rebuild.
-disable_youtube = false
-disable_netease = false
-disable_megalobiz = false
-disable_musixmatch = false
-disable_apple_music = false
-```
-
----
-
-## Hot-Reloading Without Restart
-
-You can modify `.lyrica.config` on a running server and reload it immediately via the admin API:
+Copy the template to get started:
 
 ```bash
-curl -X POST "http://127.0.0.1:9999/config/reload" \
-     -H "X-ADMIN-KEY: your_admin_key"
+cp .lyrica.config.example .lyrica.config
 ```
 
-The server re-parses the file into memory without dropping in-flight connections.
+## Schema (`config_version = 2`)
+
+```ini
+[general]
+config_version = 2
+# profile = balanced
+
+[lyrics]
+default_tier = line
+allow_lower_tier = true
+include_metadata = false
+
+[providers]
+hold_seconds = 86400
+hold_404_seconds = 3600
+max_hold_seconds = 604800
+max_strikes = 5
+window_size = 10
+probe_interval_seconds = 5
+fast_max_parallel = 2
+# Per-provider overrides:
+# hold_seconds.lrclib = 3600
+# weight.lrclib = 1.2
+```
+
+## Sections
+
+### `[general]`
+
+| Key | Values | Notes |
+|-----|--------|-------|
+| `config_version` | `2` | Checked at startup and by `python -m src.cli check` |
+| `profile` | `low` \| `balanced` \| `high` | Optional; overridden by `LYRICA_PROFILE` env var |
+
+### `[lyrics]`
+
+Applied to `/v2/lyrics` requests when `config=true` (or omitted per endpoint defaults).
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `default_tier` | `line` | One of `plain`, `line`, `word`, `syllable` |
+| `allow_lower_tier` | `true` | Return a lower tier when the requested tier is unavailable while upgrading in background |
+| `include_metadata` | `false` | Include track metadata by default |
+
+### `[providers]`
+
+Controls the health state machine, canary probes, hedged fast mode, and SWRR weights in `src/core/providers.py`.
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `hold_seconds` | `86400` (24h) | Hold duration after repeated probe failures (10/10) |
+| `hold_404_seconds` | `3600` (1h) | Hold duration after repeated 404 endpoint-gone failures |
+| `max_hold_seconds` | `604800` (7d) | Backoff cap for repeated holds |
+| `max_strikes` | `5` | Consecutive failed probe cycles before disabling a provider |
+| `window_size` | `10` | Sliding health window size |
+| `probe_interval_seconds` | `5` | Interval between background canary probes for `suspect` providers |
+| `fast_max_parallel` | `2` | Max parallel providers in hedged `fast=true` mode |
+| `hold_seconds.<name>` | *(unset)* | Per-provider hold duration override (unknown names trigger a startup warning) |
+| `weight.<name>` | *(unset)* | Per-provider SWRR weight multiplier (e.g. `weight.lrclib = 1.2`) |
+
+## Validating & Reloading
+
+Validate your file from the CLI:
+
+```bash
+python -m src.cli check
+```
+
+Reload `.lyrica.config` without restarting the server (admin auth required):
+
+```bash
+curl -X POST -H "Authorization: Bearer $ADMIN_KEY" http://localhost:7860/config/reload
+curl -H "Authorization: Bearer $ADMIN_KEY" http://localhost:7860/config/status
+```

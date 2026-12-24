@@ -1,156 +1,144 @@
-# Metadata, Trending & Discovery APIs
+# Metadata, Trending, Analytics & System Endpoints
 
-Lyrica includes dedicated endpoints for audio metadata extraction, autocomplete suggestions, Apple Music trending charts, search query analytics, and Metadata & Trending audio streaming.
+## Metadata
+
+### `GET /metadata` (alias: `GET /metadata/`)
+
+Fetches song metadata only (cover art, duration, genre, etc.) without lyrics.
+
+- **Auth**: None (rate-limited)
+- **Tags**: `Metadata`
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `artist` | `string` | **required** | Artist name (max `_MAX_TEXT_LEN` chars) |
+| `song` | `string` | **required** | Song title (max `_MAX_TEXT_LEN` chars) |
+
+```bash
+curl "http://localhost:7860/metadata?artist=The+Beatles&song=Imagine"
+```
+
+Errors:
+- `400`: Missing/blank or oversized `artist`/`song`
+- `500`: Metadata fetch failure
+- `504`: Metadata fetch timed out
 
 ---
 
-## 1. Metadata Only (`GET /metadata/`)
+## Trending
 
-Fetches detailed song metadata without lyrics aggregation. Gathers data asynchronously across iTunes, MusicBrainz, Last.fm, and Wikipedia.
+### `GET /trending/`
 
-```http
-GET /metadata/?artist=Queen&song=Bohemian%20Rhapsody
+Returns trending songs for one or more supported country codes.
+
+- **Auth**: None (rate-limited)
+- **Tags**: `Catalog`
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `country` | `string` | `US` | Single country code from `Country` enum |
+| `countries` | `string` | *(none)* | Comma-separated country codes (overrides `country`; deduplicated) |
+| `limit` | `string` | `20` | Integer `1–100` (out-of-range clamped; non-integer falls back to `20`) |
+
+```bash
+curl "http://localhost:7860/trending/?country=US&limit=10"
 ```
 
-### Query Parameters
-
-| Parameter | Type | Required | Description |
-|---|:---:|:---:|---|
-| `artist` | string | **Yes** | Artist or band name |
-| `song` | string | **Yes** | Track or song title |
-
-### Example Response
-
-```json
-{
-  "status": "success",
-  "data": {
-    "title": "Bohemian Rhapsody",
-    "artist": "Queen",
-    "album": "A Night at the Opera",
-    "release_date": "1975-10-31",
-    "duration_ms": 354320,
-    "artwork_url": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/...",
-    "primary_genre": "Rock",
-    "sources": ["iTunes", "MusicBrainz", "Last.fm", "Wikipedia"],
-    "summary": "Bohemian Rhapsody is a song by the British rock band Queen..."
-  }
-}
-```
+Errors:
+- `400`: Invalid `country` code (returns `valid_countries`)
+- `500`: Upstream trending fetch failure
 
 ---
 
-## 2. Search Autocomplete (`GET /suggestion`)
+## Analytics
 
-Provides search suggestions as the user types, powered by MusicBrainz search queries.
-
-```http
-GET /suggestion?q=Imagine&limit=5
-```
-
-### Query Parameters
-
-| Parameter | Type | Required | Default | Description |
-|---|:---:|:---:|:---:|---|
-| `q` | string | **Yes** | — | Search query string |
-| `limit` | integer | No | `10` | Maximum number of suggestions (1–25) |
-
-### Example Response
-
-```json
-{
-  "status": "success",
-  "data": {
-    "query": "Imagine",
-    "count": 5,
-    "suggestions": [
-      { "title": "Imagine", "artist": "John Lennon" },
-      { "title": "Imagine Dragons", "artist": "Imagine Dragons" },
-      { "title": "Imagine", "artist": "Ariana Grande" }
-    ]
-  }
-}
-```
-
----
-
-## 3. Trending Charts (`GET /trending/`)
-
-Retrieves real-time trending tracks aggregated from Apple Music RSS feeds.
-
-```http
-GET /trending/?country=US&limit=10
-```
-
-### Query Parameters
-
-| Parameter | Type | Required | Default | Description |
-|---|:---:|:---:|:---:|---|
-| `country` | string | No | `US` | 2-letter ISO country code (`US`, `GB`, `IN`, `BR`, `JP`, `DE`, `FR`, `CA`, `AU`, `MX`) |
-| `countries` | string | No | — | Comma-separated country codes (e.g., `US,GB,IN`) |
-| `limit` | integer | No | `20` | Maximum songs to return (1–100) |
-
-### Example Response
-
-```json
-{
-  "status": "success",
-  "data": {
-    "country": "US",
-    "total": 10,
-    "songs": [
-      {
-        "rank": 1,
-        "title": "Housewife",
-        "artist": "Tate McRae",
-        "artwork_url": "https://is1-ssl.mzstatic.com/...",
-        "apple_music_url": "https://music.apple.com/..."
-      }
-    ]
-  }
-}
-```
-
----
-
-## 4. Query Analytics (`GET /analytics/*`)
-
-Lyrica maintains search query analytics to track trending user interest:
+All analytics endpoints are rate-limited and require no auth. Numeric parameters (`limit`, `days`) are declared as strings so junk values gracefully fall back to defaults instead of returning `422`.
 
 ### `GET /analytics/top-queries/`
-Lists the most requested queries globally or filtered by country:
-```http
-GET /analytics/top-queries/?country=US&days=7&limit=15
-```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `limit` | `string` | `20` | Integer `1–100` (clamped) |
+| `country` | `string` | *(global)* | Optional `Country` code filter |
+| `days` | `string` | *(all time)* | Optional lookback window in days (`1–3650`) |
 
 ### `GET /analytics/trending-by-country/`
-Returns the top queries broken down by country:
-```http
-GET /analytics/trending-by-country/?limit=5
-```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `limit` | `string` | `10` | Integer `1–100` (clamped) |
 
 ### `GET /analytics/trending-vs-queries/`
-Cross-analyzes trending Apple Music charts against user search traffic:
-```http
-GET /analytics/trending-vs-queries/?country=US&limit=10
-```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `country` | `string` | `US` | `Country` code (`400` if invalid) |
+| `limit` | `string` | `10` | Integer `1–100` (clamped) |
 
 ### `GET /analytics/trending-intersection/`
-Identifies songs that appear simultaneously in both trending charts and user search queries.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `country` | `string` | `US` | `Country` code (`400` if invalid) |
+| `limit` | `string` | `10` | Integer `1–100` (clamped) |
 
 ---
 
-## 5. Metadata & Trending Audio Search & Stream (`GET /api/jiosaavn/*`)
+## Health Probes & Metrics
 
-Integrated streaming endpoints for playable audio streams:
+### `GET /health`
 
-### Search Tracks:
-```http
-GET /api/jiosaavn/search?q=Bohemian%20Rhapsody
+Lightweight async liveness probe (zero network I/O; never blocked by threadpool saturation). Not rate-limited.
+
+```json
+{
+  "status": "healthy",
+  "version": "2.0.0b1",
+  "service": "Lyrica",
+  "mode": "development",
+  "uptime_seconds": 124.5,
+  "timestamp": "2026-12-24T17:45:00+00:00"
+}
 ```
 
-### Get Audio Stream:
-```http
-GET /api/jiosaavn/play?songLink=<song_url_or_token>
+### `GET /health/ready`
+
+Async readiness probe that pings optional Redis in a threadpool and **never fails** when Redis is unavailable. Not rate-limited.
+
+```json
+{
+  "status": "ready",
+  "version": "2.0.0b1",
+  "service": "Lyrica",
+  "redis": "unavailable",
+  "timestamp": "2026-12-24T17:45:00+00:00"
+}
 ```
-Returns direct playable audio streaming links (96kbps, 160kbps, 320kbps MP4/AAC).
+
+### `GET /metrics`
+
+Prometheus exposition format (`text/plain; version=0.0.4; charset=utf-8`). Hidden from OpenAPI schema.
+
+- Disabled by default (`404 {"error": "metrics disabled"}`). Set `LYRICA_METRICS=true` to enable.
+- Requires admin auth (`403`) unless `LYRICA_METRICS_PUBLIC=true`.
+- Exports `lyrica_l1_bytes`, `lyrica_l1_entries`, `lyrica_l1_evictions_total`, `lyrica_index_rows`, and per-provider `state`, `weight`, `headroom`, `strikes`, `p50_ms`, `p95_ms`.
+
+---
+
+## Web App & Static Assets
+
+| Route | Auth | Description |
+|-------|------|-------------|
+| `GET /` | None | Landing page (HTML) |
+| `GET /app` | None | Web application (`templates/index.html`, rate-limited, hidden from OpenAPI) |
+| `GET /favicon.ico` | None | Empty `204 No Content` |
+| `GET /static/{filename:path}` | None | Static assets served safely from `static/` with `realpath` + `commonpath` traversal protection |
+
+---
+
+## Deprecated Stubs (`410 Gone`)
+
+| Route | Status | Message |
+|-------|--------|---------|
+| `GET /api/jiosaavn/search` | `410 Gone` | `"JioSaavn endpoints were removed because Lyrica is a lyrics-only API"` |
+| `GET /api/jiosaavn/play` | `410 Gone` | Same as above |

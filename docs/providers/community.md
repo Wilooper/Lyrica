@@ -1,73 +1,81 @@
-# Community & Streaming Providers
+# Community & Keyless Synced Sources
 
-Lyrica integrates multiple community-driven and streaming platform lyrics providers to ensure broad coverage across global and regional catalogs.
+These keyless providers form the backbone of Lyrica's default sync chain (`src/fetch_controller.py`). All of them use `BaseFetcher.http_get()` with the shared per-event-loop `httpx.AsyncClient` pool and declare `not_found_is_404 = True`.
+
+## Summary
+
+| ID | Provider | File | Tiers | Cost | `fetch_by_id` | Format |
+|---:|---|---|---|---:|---|---|
+| 2 | `lrclib` | `src/sources/lrclib_fetcher.py` | `WLP` | `1` | Yes | Lyricsfile YAML (word), LRC (line), plain |
+| 21 | `unison` | `src/sources/unison_fetcher.py` | `WLP` | `2` | Yes | TTML (word/line/plain) |
+| 7 | `lrcmux` | `src/sources/lrcmux_fetcher.py` | `WLP` | `1` | No | JSON lines (word/line/plain) |
+| 11 | `better_lyrics` | `src/sources/better_lyrics_fetcher.py` | `WLP` | `1` | No | TTML (word/line/plain) |
+| 12 | `lrc_red` | `src/sources/lrc_red_fetcher.py` | `WLP` | `2` | No | JSON lines + word groups |
+| 19 | `lyricsovh` | `src/sources/lyricsovh_fetcher.py` | `P` | `1` | No | Plain JSON |
 
 ---
 
-## 1. LRCLIB (`lrclib`, ID 2)
+## LRCLIB (`2`, `lrclib`)
 
-**Status**: Free, highly reliable, no authentication required.
-
-[LRCLIB](https://lrclib.net/) is an open-source, crowd-sourced synchronized lyrics database. It serves as Lyrica's primary fallback for line-level synced lyrics.
-
-- **Capabilities**: Line-level synchronized LRC lyrics and plain text lyrics.
-- **Base URL Override**: `LRCLIB_API_URL` (default: `https://lrclib.net/api/get`).
+- **Endpoints**: `LRCLIB_API_URL` (default `https://lrclib.net/api/get`), `/api/search`, and `/api/get/{track_id}` (`fetch_by_id`).
+- **Sync tiers**:
+  - `word` — parsed from `lyricsfile` YAML when `hasWordSync` is true and `word_level=True` (requires `pyyaml`, degrades cleanly to line sync otherwise).
+  - `line` — parsed from `syncedLyrics` via `parse_lrc()`.
+  - `plain` — `plainLyrics` or tag-stripped `syncedLyrics`.
+- **Duration steering**: When `duration_ms` is passed, LRCLIB queries with `duration` (rounded seconds). If the default pick differs by more than `10_000 ms`, it searches for a closer cut (`only_close=True`).
+- **Errors**: Raises `ProviderBadResponse` on invalid JSON (including in `fetch_by_id()`), `ProviderRateLimited` on `429`, `ProviderTimeout`/`ProviderConnectError`/`ProviderHTTPError` on transport/HTTP failures, and `ProviderError` on unexpected non-`ProviderError` exceptions.
+- **Note**: `fetch()` uses `get_http_client()` (or a temporary `AsyncClient` when a `proxy` argument is explicitly passed); `fetch_by_id()` uses `self.http_get()`. Default `timestamps` parameter on `fetch()` is `True`.
 
 ```bash
-curl "http://127.0.0.1:9999/lyrics/?artist=Queen&song=Radio%20Ga%20Ga&sequence=lrclib&timestamps=true"
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&sequence=2&tier=line"
 ```
 
 ---
 
-## 2. Lrcmux (`lrcmux`, ID 7)
+## Unison (`21`, `unison`)
 
-**Status**: Free, no token required.
-
-[Lrcmux](https://api.lrcmux.dev) aggregates synchronized lyrics from Musixmatch. It can return **word-level synchronization** when the upstream track has richsync data; otherwise it returns line-level or plain text.
-
-- **Capabilities**: Line-level timestamps, word-level timestamps when available (`&word=true`), and plain text fallback.
-- **Word/Syllable Routing**: Automatic word and syllable requests are restricted to Lrcmux and Apple Music.
-- **Base URL Override**: `LRCMUX_API_URL` (default: `https://api.lrcmux.dev`).
-
-```bash
-curl "http://127.0.0.1:9999/lyrics/?artist=Adele&song=Hello&sequence=lrcmux&timestamps=true&word=true"
-```
+- **Endpoints**: `GET https://unison.betterlyrics.org/lyrics/search?q={song} {artist}` and `GET https://unison.betterlyrics.org/lyrics/{id}`.
+- **Sync tiers**: Community TTML parsed with `src/core/ttml.py` (`parse_ttml()`), yielding `word` when word spans are present, else `line`/`plain`.
+- **Features**:
+  - `cost_per_fetch = 2` (search + lyrics request).
+  - Sorts candidates by proximity to `duration_ms` using `DURATION_TOLERANCE_MS`.
+  - Implements `fetch_by_id()` for direct routing-index lookups.
+  - URL-encodes `track_id` path segments with `urllib.parse.quote(..., safe="")`.
+- **Errors**: Raises `ProviderBadResponse` on invalid search JSON; HTTP/transport failures propagate from `self.http_get()`.
 
 ---
 
-## 3. YouTube Music (`youtube`, ID 3)
+## Lrcmux (`7`, `lrcmux`)
 
-**Status**: Temporarily disabled. The current 3-layer fetcher adds latency without reliable output and is being rebuilt. It is not loaded into the provider registry, so `sequence=youtube` will not use it.
-
-The previous implementation queried YouTube Music and YouTube video transcripts via:
-1. `ytmusicapi` for official YouTube Music tracks.
-2. `youtube-transcript-api` for automated and community subtitles.
-3. `yt-dlp` for raw subtitle extraction.
-
-`YT_PROXY_URL` and `YT_COOKIES_PATH` remain reserved for the rebuilt fetcher.
+- **Endpoint**: `GET {LRCMUX_API_URL}/get` (default `https://api.lrcmux.dev/get`) with `sources=musixmatch`, `format=json`.
+- **Sync tiers**: Sends `level=word` when `timestamps=True` and `word_level=True`, `level=line` when `timestamps=True` and `word_level=False`, and omits `level` for plain requests.
+- **Features**: Returns `album`, `duration`, `isrc`, and `sync_level` metadata alongside `timed_lyrics`.
+- **Errors**: Uses `self.http_get()` directly and raises `ProviderBadResponse` on invalid JSON.
 
 ---
 
-## 4. NetEase Cloud Music (`netease`, ID 4)
+## Better Lyrics (`11`, `better_lyrics`)
 
-**Status**: Free, via `syncedlyrics`.
-
-Accesses NetEase's extensive Asian and international music catalog. Particularly effective for J-Pop, K-Pop, C-Pop, and anime soundtrack lyrics.
-
----
-
-## 5. Megalobiz (`megalobiz`, ID 5)
-
-**Status**: Free, via `syncedlyrics`.
-
-Community-contributed LRC timestamp database with strong coverage of indie, electronic, and regional releases.
+- **Endpoint**: `GET https://api.betterlyrics.org/getLyrics?s={song}&a={artist}`.
+- **Sync tiers**: Parses TTML (`<tt`) via `src/core/ttml.py` (`parse_ttml()`) for `word`/`line` timing; falls back to raw `lyrics`/`text` as plain text if no TTML is present.
+- **Errors**: Raises `ProviderBadResponse` on invalid JSON.
 
 ---
 
-## 6. Musixmatch (`musixmatch`, ID 6)
+## Lrc.red (`12`, `lrc_red`)
 
-**Status**: Requires `MUSIXMATCH_TOKEN`.
+- **Endpoints**: `GET https://lrc.red/search.json?q={song} {artist}` and `GET https://lrc.red/s/{isrc}.song.json`.
+- **Sync tiers**: Parses `lines[].begin`/`end` (seconds → ms) and nested `words` groups into `word`/`line`/`plain`.
+- **Features**:
+  - `cost_per_fetch = 2` (search + lyrics request).
+  - URL-encodes `isrc` path segments with `urllib.parse.quote(..., safe="")`.
+  - Returns `song_id=isrc`, `album`, and `duration_ms`.
+- **Errors**: Raises `ProviderBadResponse` on invalid search JSON.
 
-Direct connection to the Musixmatch API.
-- **Authentication**: `MUSIXMATCH_TOKEN` in `.env`.
-- Note: If `MUSIXMATCH_TOKEN` is not set, this fetcher is not instantiated at all. For tokenless Musixmatch data, use **Lrcmux (ID 7)** instead.
+---
+
+## lyrics.ovh (`19`, `lyricsovh`)
+
+- **Endpoints**: `GET https://api.lyrics.ovh/v1/{artist}/{title}` with fallback to `GET https://api.lyrics.ovh/suggest/{query}` (up to 3 candidates).
+- **Sync tiers**: `plain` (`P`) only.
+- **Errors**: Uses `self.http_get()` with proper URL encoding and raises `ProviderBadResponse` on invalid JSON.

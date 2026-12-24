@@ -1,120 +1,90 @@
-# Testing & Benchmarking Guide
+# Testing & Quality Gate
 
-Lyrica includes a comprehensive automated verification suite located in the [`Test/`](https://github.com/Wilooper/Lyrica/tree/main/Test) directory.
+Lyrica uses `pytest` for unit and integration tests, a cross-platform quality runner (`scripts/quality.py`), pre-commit hooks, GitHub Actions CI, and a Grafana k6 suite in `tests/`.
 
----
+## Pytest Suite (`Test/`)
 
-## Test Suite Catalog
-
-| Test File | Category | Focus |
-|---|:---:|---|
-| [`Test/run_all_tests.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/run_all_tests.py) | **Master Runner** | Executes all test suites and generates a consolidated status report |
-| [`Test/test_real_genius.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/test_real_genius.py) | **Integration** | Live HTTP extraction from Genius against real-world songs (`The Weeknd`, `Queen`) |
-| [`Test/test_performance.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/test_performance.py) | **Benchmark** | High-concurrency stress test measuring RPS, p50, p95, and p99 latency |
-| [`Test/test_genius_parser.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/test_genius_parser.py) | **Unit** | Validates tag-depth tracking parser and ad/badge exclusion |
-| [`Test/test_production_upgrades.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/test_production_upgrades.py) | **System** | Multi-tier caching, Redis/disk, metadata aggregation, trending analytics, and route auth |
-| [`Test/test_hardening.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/test_hardening.py) | **Regression** | Production hardening: input bounds, cache-key normalization, atomic writes, admin auth, async bridge, analytics bounds |
-| [`Test/benchmark_production.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/benchmark_production.py) | **Benchmark** | Cached `/lyrics/`, `/metadata/`, `/health`, L1 cache, and concurrent analytics writes |
-| [`Test/conftest.py`](https://github.com/Wilooper/Lyrica/blob/main/Test/conftest.py) | **Fixtures** | Shared environment defaults; skips async tests when `pytest-asyncio` is unavailable |
-
-> `Test/test_performance.py` is a standalone script. The other modern tests use
-> pytest fixtures, so run them with `pytest` rather than `python <file>`.
-
-## Running the pytest Suite
+Run the full suite:
 
 ```bash
-pip install -r requirements-dev.txt   # pytest, pytest-asyncio, ruff
 python -m pytest Test/ -q
 ```
 
-Use a virtual environment when the system Python is externally managed
-(PEP 668):
+Run a specific file or test:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
-python -m pytest Test/ -q
+python -m pytest Test/test_swarm_fixes.py -q
+python -m pytest Test/test_hardening.py -q
 ```
 
-## Running the Production Benchmark
+Optional integration tests that hit live providers are skipped unless opted in:
 
 ```bash
-python Test/benchmark_production.py
-# Tune the load:
-BENCH_CONCURRENCY=64 BENCH_REQUESTS=5000 python Test/benchmark_production.py
+LYRICA_RUN_INTEGRATION=1 python -m pytest Test/test_real_genius.py -q
 ```
 
----
-
-## Running the Master Test Suite
-
-To run all 4 test suites sequentially:
+## Unified Quality Gate (`scripts/quality.py`)
 
 ```bash
-python Test/run_all_tests.py
+python scripts/quality.py          # local mode: skips missing optional tools
+python scripts/quality.py --strict # CI mode: fails if any tool is missing or fails
 ```
 
-Expected output:
+Checks included:
 
-```
-================================================================================
-            LYRICA MASTER TEST SUITE — COMPLETE VERIFICATION
-================================================================================
+| Check | Required | Tool |
+|-------|----------|------|
+| Bytecode compilation | Mandatory | `python -m compileall` |
+| Unit & API tests | Mandatory | `pytest Test/ -q` |
+| Documentation links & fences | Mandatory | `python scripts/verify_docs.py` |
+| Lint | Optional / CI | `ruff check src Test scripts` |
+| Formatting | Optional / CI | `ruff format --check src Test scripts` |
+| Type checking | Optional / CI | `mypy src` |
+| Security SAST | Optional / CI | `bandit -q -r src -ll` |
+| Dependency audit | Optional / CI | `pip-audit -r requirements.txt` |
+| Secret scanning | Optional / CI | `gitleaks detect --no-banner` |
 
->>> Running: Genius HTML Depth-Tracking Parser Unit Tests (Test/test_genius_parser.py)
->>> Running: Real-World Live Genius Integration Tests (Test/test_real_genius.py)
->>> Running: Production Upgrades & Multi-Tier Verification (Test/test_production_upgrades.py)
->>> Running: High-Concurrency Performance & Stress Benchmark (Test/test_performance.py)
-
-================================================================================
-                             FINAL TEST REPORT
-================================================================================
- [PASS] Genius HTML Depth-Tracking Parser Unit Tests            (0.24s)
- [PASS] Real-World Live Genius Integration Tests                (5.50s)
- [PASS] Production Upgrades & Multi-Tier Verification           (29.56s)
- [PASS] High-Concurrency Performance & Stress Benchmark         (1.81s)
---------------------------------------------------------------------------------
- Total Suite Execution Time: 37.12s
- [SUCCESS] ALL 4 TEST SUITES PASSED FLAWLESSLY!
-================================================================================
-```
-
----
-
-## Running Individual Tests
-
-### 1. Live Genius Integration Test
-Tests live HTTP calls against Genius, validating that verses, choruses, and outros are completely extracted without leaked contributor badges or HTML noise:
+### `Makefile` Shortcuts
 
 ```bash
-python Test/test_real_genius.py
+make quality
+make quality-strict
+make test
+make lint
+make format
+make security
+make docs
 ```
 
-### 2. High-Concurrency Performance Benchmark
-Stress tests the in-memory L1 cache and Flask REST API across concurrent thread pools:
+## Pre-Commit & CI
+
+- `.pre-commit-config.yaml` runs `pre-commit-hooks` (`trailing-whitespace`, `check-merge-conflict`, `detect-private-key`, `check-yaml`), `ruff` / `ruff-format`, and `gitleaks`.
+- `.github/workflows/ci.yml` runs on `pull_request` and `push` to `main`, `v2-beta-rollout`, and `swarm/**` with least-privilege `permissions: contents: read`. It installs dependencies, runs compile/lint/format/mypy/pytest/verify_docs/bandit/pip-audit, performs an app startup smoke check, and runs `gitleaks`.
+
+## Benchmarks
+
+### Local Mock Benchmark (`Test/benchmark_p0_mock.py`)
+
+Measures cold miss, L3 disk hit, and L1 hit latency (p50/p95/p99) at concurrency 1, 50, and 200 plus RSS — never hits live providers:
 
 ```bash
-python Test/test_performance.py
+python Test/benchmark_p0_mock.py
 ```
 
-Benchmark output:
-
-```
-==========================================================================================
-                         BENCHMARK RESULTS SUMMARY
-==========================================================================================
-Component / Route              |   Requests |       Throughput |         p50 |         p95 |         p99
-------------------------------------------------------------------------------------------
-L1 Memory LRU Cache            |      10,000 |    68,624 req/s |    0.000 ms |    0.002 ms |    0.003 ms
-Flask API (GET /)              |       1,000 |     3,266 req/s |    0.244 ms |    0.814 ms |  114.255 ms
-L1 Cache Hit Latency           |           1 |               — |    0.015 ms |           — |           —
-==========================================================================================
-```
-
-### 3. Parser Unit Test
-Tests parser depth-tracking against adversarial mock HTML:
+Or use the CLI benchmark helper:
 
 ```bash
-python Test/test_genius_parser.py
+python -m src.cli bench
+```
+
+### k6 Load & Security Suite (`tests/`)
+
+The `tests/` directory contains Grafana k6 scripts for load and security testing against a running local instance. Run them only against your own test server (never third-party providers).
+
+## OpenAPI Export & Dead-Code Check
+
+```bash
+python scripts/dump_openapi.py      # regenerates openapi.json from create_app().openapi()
+python scripts/verify_docs.py       # checks markdown links, images, and code fences
+python scripts/check_dead_code.py   # runs vulture with vulture_whitelist.py
 ```

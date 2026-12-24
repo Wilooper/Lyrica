@@ -1,72 +1,93 @@
-# Multi-Tier Caching Architecture
+# Multi-Tier Caching
 
-Lyrica uses a **two-key, three-tier** caching architecture (`src/cache.py`) designed to minimize external network calls, eliminate cache stampedes, and keep disk usage bounded.
+Lyrica uses a multi-tier, identity-normalized caching system (`src/cache.py`, `CACHE_VERSION = "v8"`) designed to minimize upstream provider calls, prevent cache stampedes, and stay strictly within container memory limits.
 
 ---
 
-## 1. Two-Key Design: Raw vs. View (`CACHE_VERSION = "v8"`)
+## Key Separation: Identity vs. View Keys
 
-A common mistake in API design is hashing every query flag into a single cache key. If one client asks for `tier=word` and the next asks for `tier=plain` for the same song, a single-key cache would fetch the song from upstream providers twice.
+Lyrica separates stored records into two distinct key spaces:
 
-Lyrica separates **what the song is** from **how it is formatted**:
+1. **Raw Keys (identity-only)**: Keyed strictly by canonicalized song identity (normalized artist + title) and `CACHE_VERSION`. One raw record stores the richest observed lyrics payload regardless of whether the first caller asked for `plain`, `line`, `word`, or `lite=true`.
+2. **View Keys (render-only)**: Keyed by canonical identity plus render parameters (`tier`, `lite`, `fields`, `translate`, `romanize`, `lang`, etc.). Read-time checks enforce `duration` tolerance and `allow_lower=false` so a cached lower-tier view (e.g., `line`) never satisfies a strict higher-tier request (`word`/`syllable`).
+
+> **Why `allow_lower` is checked at read time**: On a view HIT in `src/api/lyrics.py`, if `not allow_lower_tier and tier_rank(hit_tier) < tier_rank(tier)`, Lyrica returns `404 {"err": "tier_unavailable", "tier": hit_tier}` instead of fragmenting the view cache with duplicate keys.
+
+---
+
+## Storage Tiers
 
 ```mermaid
-graph TD
-    Req["Incoming Request"] --> ViewKey["1. Build View Key<br/>(song + tier + lite + fields + lang)"]
-    ViewKey --> ViewLookup{"View Cache Hit?"}
-    ViewLookup -- Yes --> FastReturn["Return pre-serialized JSON bytes (~0.2 ms)"]
-    ViewLookup -- No --> RawKey["2. Build Raw Key<br/>(canonical artist + song + sequence + pass + duration bucket)"]
-    RawKey --> RawLookup{"Raw Cache Hit<br/>with tier >= requested?"}
-    RawLookup -- Yes --> Derive["Derive lower tier in memory (derive_view)"]
-    Derive --> SaveView["Save View Cache + Return"]
-    RawLookup -- No --> SF["3. Singleflight + Negative Cache"]
-    SF --> Fetch["Fetch from Providers -> Verify Confidence"]
-    Fetch --> SaveRaw["Save Raw Cache (richest tier)"]
-    SaveRaw --> Derive
+flowchart LR
+    Req["Lookup"] --> L1["L1: In-Memory Byte-Bounded LRU"]
+    L1 -- MISS --> L2["L2: Redis (optional, REDIS_URL)"]
+    L2 -- MISS --> L3["L3: Disk JSON ($LYRICA_DATA_DIR/cache_data)"]
+    L3 -- MISS --> Fetch["Upstream Fetchers"]
+    Fetch --> Write["Save L1 + L2 (CAS) + L3 (atomic + sweep)"]
 ```
 
-1. **Raw Key (`make_lyrics_cache_key`)**:
-   - Keyed by **song identity only** (`normalize_identity(artist, song)` + `CACHE_VERSION`), keeping recording variants (`(Live)`, `(Acoustic)`) separate.
-   - `sequence`, `pass`, and `duration` are evaluated as **read-time filters** rather than fragmenting the key (a duration mismatch writes only to a secondary `raw_dur` key).
-   - Stores the **richest sync tier** ever fetched (`syllable > word > line > plain`), plus `tier_rank`, `source`, `confidence`, `duration_ms`, `fetched_at`, and `upgraded_from`.
-   - **Atomic CAS & overwrite**: A richer result atomically replaces the poorer entry across L1, L2 Redis (`WATCH`/`MULTI`), and L3 disk, deleting any superseded lower-tier file. Lower tiers are derived on demand via `derive_view()` in `src/core/tiers.py`.
-   - When `allow_lower=true` and a lower tier is cached, Lyrica serves the lower tier immediately and triggers a background singleflight upgrade.
-2. **View Key (`make_view_cache_key`)**:
-   - Includes only render-affecting flags (`tier`, `lite`, validated `fields`, `translate`, `romanize`, `language`) — `sequence` and `duration` are excluded.
-   - `fields` is restricted to `VALID_LEAN_FIELDS` (`400 bad_fields` otherwise) so arbitrary query strings cannot fragment the cache.
-   - Responses expose `ETag`, `X-Cache`, `X-Cache-Tier`, and `Cache-Control: public, max-age=3600`.
+| Tier | Backing Store | Bound / Eviction | Scope | Failure Mode |
+|------|---------------|------------------|-------|--------------|
+| **L1** | In-process `OrderedDict` LRU | Byte-bounded (`_L1_MAX_BYTES`, default from `resolve_profile().l1_max_mb`: 32 / 96 / 256 MB) | Single worker | Never fails |
+| **L2** | Redis (`lyrica:lyrics:*`, optional) | TTL + Redis `volatile-lru` (recommended) | Shared across workers/nodes | Fail open; returns generic `"error": "unavailable"` in public stats |
+| **L3** | Disk JSON (`$LYRICA_DATA_DIR/cache_data`) | Periodic sweep every `_SWEEP_EVERY_N_WRITES = 64` writes; caps `5000` files / `256 MiB` (`LYRICA_DISK_MAX_FILES`, `LYRICA_DISK_MAX_BYTES`) | Node-local across restarts (when disk is persistent) | Fail open; atomic temp-file `os.replace` |
+
+### L1 TTL Defaults
+
+- **Production (`LYRICA_ENV=production`)**: `min(CACHE_TTL, 43200)` (up to 12 hours).
+- **Development**: `min(CACHE_TTL, 3600)` (up to 1 hour).
+- `CACHE_TTL` defaults to `86400` seconds (24 hours) in `src/config.py` and `604800` (7 days) in `Dockerfile` / `docker-compose.yml`.
+
+### Redis CAS (Compare-and-Swap) & Fail-Open Design
+
+- When saving a raw record to Redis, Lyrica avoids overwriting a richer tier with a lower tier from a concurrent worker.
+- If Redis is unreachable, misconfigured, or not installed (`redis` package is optional), all cache reads/writes log at debug level and fall back seamlessly to L1 + L3.
+- In `cache_stats()`, Redis connection errors are redacted to `"error": "unavailable"` so internal hostnames or credentials never leak on public `/cache/stats` or `/v2/health`.
 
 ---
 
-## 2. The 3 Storage Tiers
+## Stale-While-Revalidate (SWR)
 
-| Tier | Backend | Lookup Order | Purpose |
-|---|---|:---:|---|
-| **L1** | In-process bounded `OrderedDict` LRU (`_MemoryLRUCache`) | 1st | Microsecond hits for hot songs (`2000` items dev / `5000` prod) |
-| **L3** | Local disk JSON files (`cache_data/`) | 2nd | Persistent local fallback; faster than a network hop to Redis |
-| **L2** | Redis (`REDIS_URL` via `redis-py` + `hiredis`) | 3rd | Shared across multiple worker processes / containers |
-
-> [!NOTE]
-> When an entry is found in L3 Disk or L2 Redis, it is **promoted** into L1 Memory (upgrade-only, never downgrading a richer tier).
+- Raw and view records support a soft TTL plus a grace window (`_GRACE_TTL`, default `7 * 86400` seconds via `LYRICA_CACHE_GRACE_TTL`).
+- When a hit falls inside the grace window (`is_stale = True`), Lyrica returns the cached payload immediately to keep tail latency low and schedules a background refresh bounded by `_bg_refresh_sem`.
+- On save (`src/lyrics_core.py`), stale existing records (`existing_pair[1] == True`) are treated as replaceable so freshly fetched lyrics are always persisted rather than discarded in favor of an expired record.
 
 ---
 
-## 3. Bounded Disk Storage & Periodic Sweeps
+## Singleflight Stampede Coalescing (`src/core/singleflight.py`)
 
-Without eviction, unique `not_found` lookups or view variants would grow disk usage indefinitely. Lyrica enforces file-count and byte-size caps on all three disk directories via `maybe_sweep_disk_dir()` in `src/cache.py`:
+When multiple concurrent requests miss the cache for the exact same song identity:
 
-| Directory | Env Var Caps (Defaults) |
-|---|---|
-| Main lyrics & view cache (`CACHE_DIR`) | `LYRICA_DISK_MAX_FILES=5000`, `LYRICA_DISK_MAX_BYTES=256 MiB` |
-| Negative cache (`cache_data/negative_cache/`) | `LYRICA_NEGATIVE_DISK_MAX_FILES=2000`, `LYRICA_NEGATIVE_DISK_MAX_BYTES=16 MiB` |
-| Translation cache (`cache_data/translations/`) | `LYRICA_TRANS_DISK_MAX_FILES=2000`, `LYRICA_TRANS_DISK_MAX_BYTES=64 MiB` |
-
-Every 64 writes, `maybe_sweep_disk_dir` scans `.json` file stats in the directory and, if either cap is exceeded, evicts the oldest-modified files first.
+1. The first caller registers an in-flight entry and executes the upstream fetch.
+2. Subsequent callers await the same shared result instead of multiplying outbound provider traffic.
+3. Timeout accounting (`_timeouts`) is updated under the internal lock.
 
 ---
 
-## 4. Singleflight & Negative Caching
+## Negative Cache (`src/core/negative_cache.py`)
 
-- **Singleflight (`src/core/singleflight.py`)**: If 100 concurrent requests miss the cache for the same `raw_key`, only **1 leader** calls upstream providers while the other **99 followers** wait on a `threading.Event` and then read the populated cache.
-- **Negative Cache (`src/core/negative_cache.py`)**: Confirmed `not_found` responses are cached for `LYRICA_NEGATIVE_TTL` seconds (default `3600`s) across L1 memory, disk, and Redis. Transient provider errors or timeouts are **never** negative-cached so a temporary outage does not hide a song.
-- **Translation Cache (`src/translation_cache.py`)**: Caches Groq translation/romanization outputs separately under `lyrica:trans:<hash>` keyed by `(artist, song, source, language, translate, romanize, has_timestamps)`.
+Confirmed "not found" tracks are cached for a short TTL (`LYRICA_NEGATIVE_TTL`, default `3600` seconds) to protect upstream quotas from repeated misses:
+
+- **Strict write rule**: An absence entry is written **only** when at least one provider definitively answered "no such song" **and** zero providers errored. Timeouts, HTTP 429/5xx, or auth failures are **never** cached as absence.
+- **Layered storage**: L1 in-memory dict (`_MAX_ENTRIES = 5000`) → L2 disk JSON (`$LYRICA_DATA_DIR/cache_data/negative_cache`, capped at `2000` files / `16 MiB`) → Redis (`lyrica:neg:*`, optional).
+
+---
+
+## Translation Cache (`src/translation_cache.py`)
+
+Optional Groq LLM translations and romanizations are cached separately (normalized text hash + target language + mode) across an in-memory LRU (`_TRANS_MEM_CACHE`, entry-capped at `1000`), disk JSON (`$LYRICA_DATA_DIR/cache_data/translations`), and optional Redis so identical lyric lines are never re-billed to Groq.
+
+---
+
+## Tier Upgrade in Background
+
+If a cached raw record has a lower tier (e.g., `line`) than what a caller prefers and `allow_lower=true`, Lyrica can serve the available record immediately and opportunistically schedule a background upgrade attempt to a richer tier (`word` or `syllable`).
+
+---
+
+## Related Docs
+
+- [Architecture Overview](overview.md)
+- [Fallback Hierarchy & Routing](fallback.md)
+- [Environment Variables](../configuration/environment.md)
+- [Administration API](../api/administration.md)

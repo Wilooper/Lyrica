@@ -1,250 +1,211 @@
-# 🎤 Lyrica — Word-Level Sync (Karaoke) Guide
+# Word Sync Guide — Plain, Line, Word & Syllable Timestamps (`2.0.0b1`)
 
-Word-level synchronization provides millimeter-precise timestamps (in milliseconds) for **every individual word** in a song's lyrics line. Unlike line-level sync (which tells you when a whole sentence starts), word-level sync allows software to track and highlight words dynamically as they are sung.
-
-Use word-level sync to power:
-- 🎤 **Karaoke Applications** — highlight exact words in real-time
-- 🎬 **Animated Lyric Displays** — reveal or scale words as they play
-- ♿ **Accessibility Tools** — word-by-word read-along synchronization
-- 🗣️ **Language Learning Apps** — track pronunciation speed and exact timing
+This hands-on guide explains how Lyrica represents timing precision across its **4 sync tiers** (`plain`, `line`, `word`, `syllable`), how to request them with `/v2/lyrics`, and how to build a simple **karaoke highlighter** in JavaScript.
 
 ---
 
-## ⚡ How to Request Word-Level Sync
+## 1. The 4 Sync Tiers
 
-Add `&word=true` and `&timestamps=true` to any `/lyrics/` API request:
+Think of sync tiers like zooming in on a timeline:
 
+| Code | Tier | Rank | What you get | Typical use case |
+|------|------|------|--------------|------------------|
+| `P` | `plain` | 0 | Text string (`text`) | Reading lyrics |
+| `L` | `line` | 1 | `[start_ms, text]` | Scrolling line-by-line player (default) |
+| `W` | `word` | 2 | `[start_ms, text, [[word_start_ms, word], ...]]` | Karaoke word highlight |
+| `S` | `syllable` | 3 | `[start_ms, text, [[word_start_ms, word, [[syl_start_ms, syl], ...]], ...]]` | Smooth karaoke fill |
+
+**Key design rule**: Lyrica **never invents** a higher tier, and **always derives** lower tiers cleanly from a richer cached entry via `derive_view()` (`src/core/tiers.py:114-156`).
+
+- `end_time` and per-line `id` are intentionally omitted in v2 lean payloads to cut bandwidth by ~50–70%. Clients derive each line's/word's end from the **next** item's `start_ms` (or the song's `dur`).
+
+---
+
+## 2. Which Providers Support Which Tiers?
+
+Check your running instance live:
 ```bash
-GET /lyrics/?artist=Coldplay&song=Yellow&timestamps=true&word=true
+curl -s http://localhost:7860/v2/capabilities | python -m json.tool
 ```
 
-### Query Parameters
+| Tier | Capable Providers (when loaded/configured) |
+|------|---------------------------------------------|
+| `S` (syllable) | `apple_music` (token-gated: `APPLE_MUSIC_DEVELOPER_TOKEN`) |
+| `W` (word) | `lrcmux`, `lrc_red`, `lrclib`, `unison`, `better_lyrics`, `kugou`, `apple_music` |
+| `L` (line) | All word/syllable sources + `netease`, `megalobiz`, `musixmatch`, `ytmusic`, `qqmusic`, `kuwo`, `vibe` |
+| `P` (plain) | All sources except `apple_music` (`genius`, `melon`, `petitlyrics`, `lyricsovh` are plain-only) |
 
-| Parameter | Type | Required | Default | Description |
-|-----------|------|----------|---------|-------------|
-| `timestamps` | boolean | Yes | `false` | Must be `true` to receive synchronized timed lyrics |
-| `word` | boolean | Yes | `false` | Requests per-word timestamps via Lrcmux |
-| `sequence` | string | No | `2,7,1,3,4,5,6` | Source preference list. Use `sequence=7` or `sequence=lrcmux` to force Lrcmux |
-| `pass` | boolean | No | `false` | When `true`, restricts search strictly to sources in `sequence` |
+*(Note: `ytmusic` is listed with `L` capability historically, though its current youtubei integration focuses on text lyrics; see `GET /v2/capabilities` for what is active on your instance.)*
+
+---
+
+## 3. Lean v2 JSON Shapes
+
+### Plain (`tier=plain`)
+```json
+{
+  "v": 2,
+  "src": "lrclib",
+  "tier": "plain",
+  "artist": "Coldplay",
+  "title": "Yellow",
+  "dur": 266000,
+  "text": "Look at the stars\nLook how they shine for you"
+}
+```
+
+### Line (`tier=line`, default)
+```json
+{
+  "v": 2,
+  "src": "lrclib",
+  "tier": "line",
+  "artist": "Coldplay",
+  "title": "Yellow",
+  "dur": 266000,
+  "lines": [
+    [33642, "Look at the stars"],
+    [35909, "Look how they shine for you"]
+  ]
+}
+```
+
+### Word (`tier=word`)
+```json
+{
+  "v": 2,
+  "src": "lrcmux",
+  "tier": "word",
+  "artist": "Coldplay",
+  "title": "Yellow",
+  "dur": 266000,
+  "lines": [
+    [
+      33642,
+      "Look at the stars",
+      [
+        [33642, "Look"],
+        [33958, "at"],
+        [34120, "the"],
+        [34400, "stars"]
+      ]
+    ]
+  ]
+}
+```
+
+### Syllable (`tier=syllable`)
+```json
+{
+  "v": 2,
+  "src": "apple_music",
+  "tier": "syllable",
+  "artist": "Coldplay",
+  "title": "Yellow",
+  "dur": 266000,
+  "lines": [
+    [
+      33642,
+      "Look at the stars",
+      [
+        [33642, "Look", [[33642, "Lo"], [33800, "ok"]]]
+      ]
+    ]
+  ]
+}
+```
+
+---
+
+## 4. `allow_lower` — Graceful Fallback vs Strict Mode
+
+When requesting `tier=word` or `tier=syllable`, you choose what happens if only a lower tier exists:
+
+```bash
+# Default (allow_lower=true): returns 200 with best available lower tier (and triggers background upgrade!)
+curl -s "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=word&allow_lower=true"
+
+# Strict (allow_lower=false): returns 404 {"err": "tier_unavailable", "tier": "line"} if word sync is unavailable
+curl -i -s "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=word&allow_lower=false"
+```
 
 > [!NOTE]
-> Word-level sync data is provided by **Lrcmux (Source ID 7)** and **Apple Music (Source ID 8)**. Lrcmux aggregates Musixmatch data via `api.lrcmux.dev` without requiring an API token. Apple Music provides native Apple Music lyrics with per-syllable and per-word timing via the Apple Music API (requires `APPLE_MUSIC_DEVELOPER_TOKEN`).
-> If a track has no word-level data on any source, Lyrica automatically falls back to line-level sync so your application flow never breaks.
+> Even if an earlier request cached a `line` fallback with `allow_lower=true`, a subsequent `allow_lower=false` request checks `tier_rank(hit_tier) < tier_rank(tier)` on the cache HIT path (`src/api/lyrics.py:339-340`) and correctly returns `404 {"err": "tier_unavailable", "tier": "line"}`.
 
 ---
 
-## 📊 JSON Response Schema
+## 5. Legacy v1 Flags (Backward Compatibility)
 
-### Root Envelope
+If `tier` is omitted, `/v2/lyrics` still understands the older boolean flags:
+- `timestamps=true` → `tier=line`
+- `word=true` → `tier=word` (implies `timestamps=true`)
+- `syllabus=true` → `tier=syllable` (implies `timestamps=true`)
 
-```json
-{
-  "status": "success",
-  "data": {
-    "source": "lrcmux",
-    "artist": "Coldplay",
-    "title": "Yellow",
-    "lyrics": "Look at the stars\nLook how they shine for you...",
-    "hasTimestamps": true,
-    "sync_level": "word",
-    "timestamp": "2026-08-12 14:00:00",
-    "timed_lyrics": [ ... ],
-    "album": "Parachutes",
-    "duration": 267.0
+If `tier` **is** provided, it always wins over the legacy flags.
+
+---
+
+## 6. Hands-On: Build a Karaoke Word Highlighter (JavaScript)
+
+Save this small snippet into your web player to highlight the active line and active word in sync with an `<audio>` element:
+
+```js
+async function loadLyrics(artist, song) {
+  const url = `/v2/lyrics?artist=${encodeURIComponent(artist)}&song=${encodeURIComponent(song)}&tier=word&allow_lower=true`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Lyrica returned ${res.status}`);
+  return res.json();
+}
+
+function getActivePosition(payload, currentTimeMs) {
+  const lines = payload.lines || [];
+  let lineIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i][0] <= currentTimeMs) lineIdx = i;
+    else break;
   }
+  if (lineIdx === -1) return { lineIdx: -1, wordIdx: -1 };
+
+  const line = lines[lineIdx];
+  const words = payload.tier === "word" || payload.tier === "syllable" ? (line[2] || []) : [];
+  let wordIdx = -1;
+
+  for (let j = 0; j < words.length; j++) {
+    if (words[j][0] <= currentTimeMs) wordIdx = j;
+    else break;
+  }
+  return { lineIdx, wordIdx };
 }
-```
 
-### Key Envelope Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `source` | string | Source provider name (typically `"lrcmux"`) |
-| `hasTimestamps` | boolean | `true` when timed lyrics are present |
-| `sync_level` | string | `"word"` (per-word timing available) or `"line"` (line timing only) or `"syllable"` (per-syllable timing available, Apple Music) |
-| `timed_lyrics` | array | Array of synchronized line objects |
-| `lyrics` | string | Plain text formatted lyrics (line breaks included) |
-
----
-
-## 📝 `timed_lyrics` Array Schema
-
-Each element in `timed_lyrics` represents one lyric line with an optional `words` array:
-
-```json
-{
-  "id": "lrc_0",
-  "text": "Look at the stars",
-  "start_time": 36189,
-  "end_time": 37719,
-  "words": [
-    { "text": "Look",  "start": 36189, "end": 36546 },
-    { "text": " ",     "start": 36546, "end": 36806 },
-    { "text": "at",    "start": 36806, "end": 36833 },
-    { "text": " ",     "start": 36833, "end": 36943 },
-    { "text": "the",   "start": 36943, "end": 37054 },
-    { "text": " ",     "start": 37054, "end": 37075 },
-    { "text": "stars", "start": 37075, "end": 37719 }
-  ]
-}
-```
-
-### Line Object Properties
-
-| Property | Type | Unit | Description |
-|----------|------|------|-------------|
-| `id` | string | — | Unique line identifier (e.g., `"lrc_0"`) |
-| `text` | string | — | Full textual content of the line |
-| `start_time` | integer | milliseconds | Line start timestamp |
-| `end_time` | integer | milliseconds | Line end timestamp |
-| `words` | array | — | Array of per-word timing entries (present when `sync_level: "word"`) |
-
-### Word Object Properties
-
-| Property | Type | Unit | Description |
-|----------|------|------|-------------|
-| `text` | string | — | The word or space string |
-| `start` | integer | milliseconds | Timestamp when word pronunciation begins |
-| `end` | integer | milliseconds | Timestamp when word pronunciation ends |
-
-> [!TIP]
-> Space characters (`" "`) are preserved as separate items in the `words` array with their own duration. When rendering karaoke UI elements, filter out entries where `.trim() === ''`.
-
----
-
-## 💻 Code Examples
-
-### 1. JavaScript / Web (Karaoke Sync Engine)
-
-```javascript
-async function fetchKaraokeLyrics(artist, song) {
-  const params = new URLSearchParams({
-    artist,
-    song,
-    timestamps: 'true',
-    word: 'true'
-  });
-
-  const response = await fetch(`http://127.0.0.1:9999/lyrics/?${params}`);
-  const json = await response.json();
-
-  if (json.status !== 'success') {
-    throw new Error(json.error?.message || 'Failed to fetch lyrics');
+function render(container, payload, currentTimeMs) {
+  const { lineIdx, wordIdx } = getActivePosition(payload, currentTimeMs);
+  if (lineIdx === -1) {
+    container.textContent = "";
+    return;
   }
 
-  return json.data;
-}
+  const line = payload.lines[lineIdx];
+  const words = line[2];
+  if (!words || words.length === 0) {
+    // Graceful fallback when payload.tier === "line"
+    container.textContent = line[1];
+    return;
+  }
 
-// Sync Karaoke Engine
-function bindAudioToKaraoke(audioElement, timedLyrics) {
-  // Flatten words with line references
-  const wordTimeline = timedLyrics.flatMap((line) =>
-    (line.words || [])
-      .filter((w) => w.text.trim().length > 0)
-      .map((w) => ({
-        ...w,
-        lineId: line.id,
-        lineText: line.text
-      }))
-  );
-
-  audioElement.addEventListener('timeupdate', () => {
-    const currentMs = audioElement.currentTime * 1000;
-    
-    // Find active word
-    const activeWord = wordTimeline.find(
-      (w) => currentMs >= w.start && currentMs <= w.end
-    );
-
-    if (activeWord) {
-      console.log(`Active Word: "${activeWord.text}" (Line: ${activeWord.lineId})`);
-      // Update UI element highlighting here
-    }
-  });
+  container.innerHTML = words
+    .map(([start, text], idx) => {
+      const cls = idx === wordIdx ? "active" : idx < wordIdx ? "past" : "future";
+      return `<span class="${cls}" data-start="${start}">${text.replace(/[<>&]/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]))}</span>`;
+    })
+    .join(" ");
 }
 ```
 
-### 2. Python Client
-
-```python
-import httpx
-
-def get_karaoke_lyrics(artist: str, song: str) -> dict:
-    url = "http://127.0.0.1:9999/lyrics/"
-    params = {
-        "artist": artist,
-        "song": song,
-        "timestamps": "true",
-        "word": "true"
-    }
-
-    with httpx.Client(timeout=15.0) as client:
-        response = client.get(url, params=params)
-        response.raise_for_status()
-        res_json = response.json()
-        
-        if res_json["status"] == "success":
-            return res_json["data"]
-        else:
-            raise Exception(res_json["error"]["message"])
-
-# Usage
-data = get_karaoke_lyrics("Coldplay", "Yellow")
-print(f"Sync Level: {data.get('sync_level')}")
-
-for line in data["timed_lyrics"]:
-    print(f"\nLine [{line['start_time']}ms - {line['end_time']}ms]: {line['text']}")
-    for word in line.get("words", []):
-        if word["text"].strip():
-            print(f"   ↳ {word['start']}ms -> {word['end']}ms : {word['text']}")
-```
-
----
-
-## 🔍 Troubleshooting & Fallback Handling
-
-1. **Check `sync_level` in Response**:
-   Always verify `data.sync_level === "word"` before accessing `line.words`. If Musixmatch does not have word-level timestamps for the song, `sync_level` will be `"line"` and `line.words` will not be present.
-2. **Force Lrcmux (`sequence=7&pass=true`)**:
-   If you strictly require word-level sync and do not want line-level fallbacks from LRCLIB or YouTube, set `sequence=7&pass=true`.
-3. **Cache Collisions Prevented**:
-   Lyrica includes `word_level` and `syllabus` in its SHA-256 cache key, ensuring line-level, word-level, and syllable-level queries for the same song never overwrite each other in `cache_data/`.
-
----
-
-## 🎵 Syllable-Level Sync (Apple Music)
-
-Add `&syllabus=true` to request syllable-level synchronized lyrics (Apple Music only):
-
+### Hands-on check with `curl`
 ```bash
-GET /lyrics/?artist=Coldplay&song=Yellow&timestamps=true&syllabus=true
+# Compact payload without src/artist/title/dur
+curl -s "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=word&lite=true" | python -m json.tool
 ```
 
-Syllable-level sync provides timing for **each syllable** within a word, enabling the most granular karaoke experience. The `sync_level` field in the response will be `"syllable"`.
-
-### Syllable Object Schema
-
-Each word in `timed_lyrics[].words` may contain a `syllables` array:
-
-```json
-{
-  "text": "Look",
-  "start": 36189,
-  "end": 36546,
-  "syllables": [
-    { "text": "Look", "start": 36189, "end": 36300 },
-    { "text": "ing",  "start": 36300, "end": 36546 }
-  ]
-}
-```
-
-### Sync-Level Fallback Hierarchy
-
-When `timestamps=true` and no `sequence` is specified, Lyrica tries sources in this order:
-
-1. **Syllable-level** (`&syllabus=true`): Apple Music (source 8) — per-syllable timing
-2. **Word-level** (`&word=true`): Lrcmux (source 7) + Apple Music (source 8) — per-word timing
-3. **Line-level**: All sources — line-level timing
-4. **Plain**: All sources except Apple Music — unsynced plain lyrics
-
-Apple Music is always excluded when `timestamps=false` since it does not provide plain text lyrics.
+Next: [USER_GUIDE.md](USER_GUIDE.md) · [SETUP_GUIDE.md](SETUP_GUIDE.md) · [TRANSLATION_GUIDE.md](TRANSLATION_GUIDE.md) · [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)

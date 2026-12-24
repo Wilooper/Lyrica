@@ -1,138 +1,44 @@
-# Cloud Platforms & VPS Deployment
+# Cloud Deployment
 
-This guide covers deploying Lyrica to major cloud hosting providers and self-hosted Linux VPS environments.
+Lyrica runs anywhere that supports Docker or Python 3.11+ ASGI apps. Baseline local measurements for a single worker are ~`57 MB` RSS on import and ~`71 MB` RSS after a mock load benchmark (`700+ rps` L1 cache hits), easily serving 10–20 daily users (~250 req/hr peak).
 
----
+## Render (`render.yaml` — UNTESTED TEMPLATE)
 
-## 1. Hugging Face Spaces (Docker / Python)
+The repository includes `render.yaml` targeting a constrained **512 MB RAM** Docker Web Service:
 
-Hugging Face Spaces natively supports Docker containers and expects services on port `7860`.
+- `plan: free`
+- `healthCheckPath: /health`
+- `PORT: "7860"`
+- `LYRICA_PROFILE: low` (caps L1 cache at `32 MB`, lookup concurrency at `8`, keepalive at `10`, warmup `false`, `workers=1`)
+- `WEB_CONCURRENCY: "1"` (explicitly keeps a single Uvicorn worker; `run.py` also derives defaults from `resolve_profile().workers`)
+- `LYRICA_DATA_DIR: /data`
+- `TRUST_PROXY: "1"` (also configure `TRUSTED_PROXIES` for strict `X-Forwarded-For` / `CF-IPCountry` validation)
 
-1. Create a new Space on [Hugging Face](https://huggingface.co/spaces).
-2. Choose **Docker** as the SDK (Blank template).
-3. Push the Lyrica repository to your Hugging Face Space Git remote:
-   ```bash
-   git remote add space https://huggingface.co/spaces/YOUR_USERNAME/YOUR_SPACE_NAME
-   git push space main
-   ```
-4. In your Space settings, add environment secrets under **Settings > Variables and secrets**:
-   - `ADMIN_KEY`
-   - `GROQ_API_KEY` (if using translation)
-   - `GENIUS_TOKEN` (optional)
-   - `APPLE_MUSIC_DEVELOPER_TOKEN` (optional)
+### Render Persistent Disk Caveat
 
----
+- **`plan: free` does NOT support persistent disks** on Render. `render.yaml` keeps the `disk:` block commented out so the free blueprint validates. On `plan: free`, `/data` is ephemeral (rebuilt on deploy/restart) and instances sleep after idle periods.
+- To persist `provider_index.sqlite`, `cache_data/`, and `admin_key` across restarts, upgrade to `plan: starter` (or higher) and uncomment the `disk:` block in `render.yaml`, or attach an external Redis instance via `REDIS_URL`.
+- Always set `ADMIN_KEY` as a secret environment variable in the Render dashboard so it stays stable across ephemeral restarts.
 
-## 2. Render.com
+## Fly.io (`fly.toml` — UNTESTED TEMPLATE)
 
-Lyrica runs seamlessly on Render as a Web Service:
+`fly.toml` builds from `Dockerfile`, runs on internal port `7860`, sets `LYRICA_PROFILE = "balanced"`, `LYRICA_DATA_DIR = "/data"`, `TRUST_PROXY = "1"`, and mounts `lyrica_data` at `/data`. For 512 MB VMs, override `LYRICA_PROFILE = "low"` and `WEB_CONCURRENCY = "1"`.
 
-1. Click **New > Web Service** in the Render Dashboard.
-2. Connect your Git repository.
-3. Configure settings:
-   - **Environment**: `Python`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `gunicorn -c gunicorn_production.py run:app`
-4. Add environment variables in the Render dashboard:
-   - `PYTHON_VERSION`: `3.11.9`
-   - `LYRICA_ENV`: `production`
-   - `ADMIN_KEY`: `<your_secret>`
+## Railway (`railway.toml` — UNTESTED TEMPLATE)
 
----
+`railway.toml` builds via `DOCKERFILE`, probes `/health` with a 30s timeout, and sets `restartPolicyType = "ON_FAILURE"`. Set `PORT=7860`, `LYRICA_PROFILE=low` (for 512 MB plans), `WEB_CONCURRENCY=1`, and `ADMIN_KEY` in Railway variables.
 
-## 3. Self-Hosted Linux VPS (Ubuntu/Debian + Nginx + SSL)
+## Vercel (`vercel.json`)
 
-For self-hosting on a DigitalOcean droplet, Hetzner VPS, AWS EC2, or Linode:
+`vercel.json` rewrites all routes to `/run.py`, which lazily exports `app` for ASGI compatibility.
 
-### Step 1: System Dependencies & Repository Setup
+> **Limitations:** Vercel serverless functions have an ephemeral filesystem (no persistent `/data` or SQLite WAL index) and cold-start overhead. Use Redis (`REDIS_URL`) if you need shared caching across invocations, and prefer Docker/Render/Fly/Railway for full Lyrica features.
 
-```bash
-sudo apt update && sudo apt install -y python3-pip python3-venv git nginx certbot python3-certbot-nginx
-git clone https://github.com/Wilooper/Lyrica.git /opt/lyrica
-cd /opt/lyrica
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+## Recommended Cloud Checklist
 
-### Step 2: Create Systemd Service (`/etc/systemd/system/lyrica.service`)
-
-```ini
-[Unit]
-Description=Lyrica Lyrics API
-After=network.target
-
-[Service]
-User=www-data
-Group=www-data
-WorkingDirectory=/opt/lyrica
-Environment="PATH=/opt/lyrica/venv/bin"
-EnvironmentFile=/opt/lyrica/.env
-ExecStart=/opt/lyrica/venv/bin/gunicorn -c gunicorn_production.py run:app
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now lyrica
-```
-
-### Step 3: Configure Nginx Reverse Proxy (`/etc/nginx/sites-available/lyrica`)
-
-```nginx
-server {
-    server_name api.yourdomain.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:7860;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 180s;
-    }
-}
-```
-
-```bash
-sudo ln -s /etc/nginx/sites-available/lyrica /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d api.yourdomain.com
-```
-
----
-
-## 4. Railway.app
-
-1. Click **New Project > Deploy from GitHub repo**.
-2. Railway detects `Dockerfile` automatically.
-3. Add a **Redis** service from the Railway Marketplace and link `REDIS_URL`.
-4. Configure variables in the Railway dashboard (`PORT=7860`, `ADMIN_KEY=...`).
-
----
-
-## 5. Vercel (Serverless WSGI)
-
-Lyrica includes native Vercel configuration (`vercel.json` and `pyproject.toml`):
-
-```json
-{
-  "version": 2,
-  "rewrites": [
-    { "source": "/(.*)", "destination": "run.py" }
-  ]
-}
-```
-
-Deploy using the Vercel CLI:
-
-```bash
-vercel --prod
-```
+1. Set `LYRICA_ENV=production`, `LYRICA_PROFILE=low` (on 512 MB RAM), and `WEB_CONCURRENCY=1`.
+2. Set `ADMIN_KEY` explicitly in platform secrets.
+3. Configure `TRUSTED_PROXIES` to your reverse proxy CIDR/IP range.
+4. Set `LOG_LEVEL=WARNING` (and `LOG_FORMAT=json` if using a log aggregator).
+5. If using Redis, configure `--maxmemory-policy volatile-lru`.
+6. Optionally set `LYRICA_DOCS=false` on public instances if you want to hide Swagger/OpenAPI.

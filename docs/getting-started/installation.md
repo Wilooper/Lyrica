@@ -1,104 +1,72 @@
-# Installation Guide
+# Installation
 
-This guide walks you through setting up Lyrica on Linux, macOS, or Windows.
+Lyrica requires **Python 3.11+**.
 
----
-
-## System Requirements
-
-- **Python**: Version `3.11` or higher (`3.11`, `3.12`, or `3.13`)
-- **Git**: For source version control
-- **Memory**: Minimum 256 MB RAM (512 MB+ recommended)
-- **Optional**: Redis 6+ (enables L2 distributed cache across multiple workers)
-- **Optional**: `ffmpeg` (only if using YouTube caption fallback streams)
-
----
-
-## Local Environment Setup
-
-### 1. Clone the Repository
+## Local Python Setup
 
 ```bash
 git clone https://github.com/Wilooper/Lyrica.git
 cd Lyrica
-```
 
-### 2. Create and Activate Virtual Environment
+python -m venv .venv
+# Linux / macOS
+source .venv/bin/activate
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
 
-=== "Linux & macOS"
-    ```bash
-    python3 -m venv venv
-    source venv/bin/activate
-    ```
-
-=== "Windows (PowerShell)"
-    ```powershell
-    python -m venv venv
-    .\venv\Scripts\Activate.ps1
-    ```
-
-=== "Windows (CMD)"
-    ```cmd
-    python -m venv venv
-    .\venv\Scripts\activate.bat
-    ```
-
-### 3. Install Python Dependencies
-
-```bash
-pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure Environment Variables
+### Development Dependencies (Optional)
 
-Copy the example environment template:
+```bash
+pip install -r requirements-dev.txt
+```
+
+## Key Dependencies
+
+| Package | Purpose | Notes |
+|---------|---------|-------|
+| `fastapi>=0.115`, `uvicorn[standard]>=0.32` | Async ASGI API server | Runs via `python run.py` or `uvicorn src.asgi:app` |
+| `httpx==0.28.1` | Pooled async HTTP client | One `AsyncClient` per event loop (`src/sources/base_fetcher.py`) |
+| `orjson>=3.10.0` | Fast JSON serialization | Falls back to stdlib `json` if missing |
+| `rapidfuzz>=3.9.0` | Track/artist similarity scoring | Used by `src/core/verifier.py` |
+| `python-dotenv==1.2.2` | `.env` loading | Read at startup in `src/config.py` |
+| `syncedlyrics==1.0.1` | `netease`, `megalobiz`, `musixmatch` fetchers | Optional; errors classified safely |
+| `selectolax>=0.3.21` | HTML parsing for `melon` | If missing, `melon` is skipped cleanly at startup |
+| `lxml>=5.0.0` | Hardened XML parsing for `apple_music` | Only needed when `APPLE_MUSIC_DEVELOPER_TOKEN` is set |
+| `groq==1.6.0` | Translation & romanization | Active when `GROQ_API_KEY` is configured |
+| `redis>=5.0.0`, `hiredis>=2.3.2` | Optional L2 cache & shared provider state | App fails open to L1 + L3 disk if Redis is absent |
+
+## Optional Environment Setup
+
+Copy the example templates if you want to customize settings:
 
 ```bash
 cp .env.example .env
+cp .lyrica.config.example .lyrica.config
 ```
 
-Open `.env` in your text editor. Lyrica works out of the box with default public providers, but you can configure optional tokens:
-
-```ini
-# Optional: Admin authentication key for cache invalidation & proxy admin
-ADMIN_KEY=your_secure_admin_key_here
-
-# Optional: Genius client access token (optional — public search works as fallback)
-GENIUS_TOKEN=
-
-# Optional: Groq API key for translation and romanization
-GROQ_API_KEY=
-
-# Optional: Apple Music Developer token for syllable & word sync
-APPLE_MUSIC_DEVELOPER_TOKEN=
-
-# Optional: Redis connection for distributed L2 cache
-REDIS_URL=redis://localhost:6379/0
-```
-
-### 5. Start the Development Server
+Or run the interactive wizard:
 
 ```bash
-python run.py
+python -m src.cli init
 ```
 
-Output:
+## Verify Your Installation
 
-```
- * Serving Flask app 'src.app'
- * Debug mode: off
- * Running on http://127.0.0.1:9999
+```bash
+python -m src.cli doctor
 ```
 
----
+`doctor` checks Python version, writable `LYRICA_DATA_DIR`, active profile, optional dependencies, Redis connectivity (if configured), and provider availability.
 
 ## Docker Installation
 
-For containerized deployment, see the dedicated [Docker Deployment Guide](../deployment/docker.md).
+No local Python setup required:
 
 ```bash
-# Production Docker Compose (Lyrica API + Redis)
-docker compose up -d
+docker compose -f docker-compose.minimal.yml up -d
 ```
-The container exposes port `7860`.
+
+See [Docker Deployment](../deployment/docker.md) for the full Compose setup with optional Redis.

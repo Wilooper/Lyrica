@@ -1,201 +1,61 @@
-# QQ Music — Standalone Lyrics Extraction Service (HTTP API-Based)
+# Chinese Sources
 
-**Status:** experimental / R&D — lives in `services/qqmusic_standalone/` (NOT yet in `src/sources/`).
+Lyrica includes four Chinese-catalog providers, all tagged with `regions = ("CN",)` and `scripts = ("han",)`. On Han (Chinese) queries they receive a `1.5×` SWRR ranking boost via `src/core/script_detect.py`; on Latin-only queries they stay at `1.0×`.
 
-QQ Music (y.qq.com) is Tencent's music platform and a major source of Mandarin/
-Cantonese/Chinese-language lyrics. This document explains the standalone service,
-the API endpoints it uses, why no browser is needed, and the path to promote it
-into Lyrica's fetcher layer.
+## Summary
 
-Per the Lyrica v2 R&D rules (see `agent.md`):
-
-1. Standalone service first ✅
-2. Schema matches `build_result` ✅
-3. Standalone tests pass ✅
-4. Measure performance/metrics (integration tests, when platform is reachable)
-5. Only then → convert into a fetcher and add as a source
+| ID | Provider | File | Tiers | `not_found_is_404` | Cost | `fetch_by_id` | Transport / Format |
+|---:|---|---|---|---:|---:|---|---|
+| 15 | `qqmusic` | `src/sources/qqmusic_fetcher.py` | `LP` | `False` (`allow_404`) | `1` | No | `self.http_get`/`http_post` (LRC) |
+| 9 | `kugou` | `src/sources/kugou_fetcher.py` | `WLP` | `False` (`allow_404`) | `1` | No | `self.http_get` (base64 + XOR + zlib KRC) |
+| 16 | `kuwo` | `src/sources/kuwo_fetcher.py` | `LP` | `False` (`allow_404`) | `1` | No | `self.http_get` (JSON `lrclist`) |
+| 4 | `netease` | `src/sources/netease_fetcher.py` | `LP` | `False` | `1` | No | `syncedlyrics` executor (LRC) |
 
 ---
 
-## Architecture — lightweight HTTP, no browser
+## QQ Music (`15`, `qqmusic`)
 
-This service uses **httpx** (already a Lyrica dependency) to call QQ Music's
-public `musicu.fcg` JSON API. No Chromium, no Playwright, no browser automation.
-
-| Aspect | Playwright approach (old) | httpx approach (this) |
-|--------|--------------------------|----------------------|
-| Latency per song | 30–90 s | ~2–5 s (when reachable) |
-| RAM usage | ~300–500 MB per browser | ~5–10 MB |
-| Concurrency | 1 song per browser instance | Many concurrent requests |
-| 512 MB RAM compatible | No | Yes |
-| Cookies required | No | No |
-
-### Endpoints (reverse-engineered from github.com/guohuiyuan/music-lib, AGPL-3.0)
-
-1. **Search:** `POST https://u.y.qq.com/cgi-bin/musicu.fcg`
-   - Body: JSON with `req_1.module = music.search.SearchCgiService`,
-     `method = DoSearchForQQMusicDesktop`
-   - Returns JSON with `songmid`, song name, artist, album.
-
-2. **Lyrics:** `POST https://u.y.qq.com/cgi-bin/musicu.fcg`
-   - Body: JSON with `request.module = music.musichallSong.PlayLyricInfo`,
-     `method = GetPlayLyricInfo`
-   - Returns QRC-encrypted lyrics (hex) that are Triple-DES decrypted +
-   - zlib decompressed, then parsed as QRC format with per-word timing.
-
-### QRC decryption
-
-QQ Music encrypts lyrics using QRC format:
-1. Hex-decode the `lyric` field
-2. Triple-DES decrypt (decrypt-encrypt-decrypt, key `!@#)(*$%123ZXC!@!@#)(NHL`)
-3. zlib decompress
-4. Parse QRC format: `[start_ms,duration_ms]text(word_start,word_end)word...`
-
-The decryption logic lives in `services/qqmusic_standalone/qrc_decrypt.py`, a
-Python port of the Go reference implementation. It produces per-word timed
-lyrics (karaoke-style) when available.
-
-### Headers
-
-All requests include `User-Agent`, `Referer: https://y.qq.com/`,
-`Origin: https://y.qq.com`, and `Accept-Language: zh-CN`.
-
----
-
-## How to run
+- **Search**: Tries `GET https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg` first, falling back to `POST https://u.y.qq.com/cgi-bin/musicu.fcg` (`DoSearchForQQMusicDesktop`).
+- **Lyrics**: `GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={mid}&format=json&nobase64=1&g_tk=5381` (with `Referer: https://y.qq.com/`).
+- **Parsing**: Parses LRC timestamps with shared `parse_lrc()`. Up to 3 candidates are tried.
+- **Note**: If QQ Music returns unsynced text without LRC tags, `parse_lrc()` returns `[]` and the candidate is skipped. JSON decode errors are currently caught per-candidate rather than raising `ProviderBadResponse`.
 
 ```bash
-cd "/home/shaurya/Lyrica R&D/Lyrica-2-experiment"
-source venv/bin/activate
-cd services/qqmusic_standalone
-pip install -r requirements.txt   # httpx
+curl "http://localhost:7860/v2/lyrics?artist=Jay+Chou&song=Qing+Hua+Ci&sequence=15&tier=line"
 ```
 
-```python
-import asyncio
-from services.qqmusic_standalone.service import QQMusicService
+---
 
-async def main():
-    svc = QQMusicService(cache_ttl_seconds=300)
-    await svc.start()
-    try:
-        result = await svc.get_lyrics("周杰伦", "青花瓷")
-        print(result.to_dict())
-        print("health:", svc.health())
-    finally:
-        await svc.close()
+## Kugou (`9`, `kugou`)
 
-asyncio.run(main())
-```
-
-Run tests:
+- **Endpoints**:
+  1. Search: `GET https://mobileservice.kugou.com/api/v3/lyric/search` (`keyword={song} {artist}`)
+  2. Lyric search: `GET https://krcs.kugou.com/search?hash={hash}`
+  3. Download: `GET https://lyrics.kugou.com/download?id={id}&accesskey={accesskey}&fmt=krc&charset=utf8`
+- **KRC decoding**: Strips optional `<!--KG_TAG_RES_START-->` / `<!--KG_TAG_RES_END-->` wrappers on JSON responses, base64-decodes the KRC payload, strips the 4-byte `krc1` header, XOR-decrypts with Kugou's 16-byte key, and zlib-decompresses to UTF-8.
+- **Word sync**: `_parse_krc()` extracts `[start_ms,duration_ms]<word_start,word_dur,0>word` spans into `timed_lyrics[].words`. Repeated chorus/refrain lines are preserved (no `seen_texts` deduplication).
+- **Duration normalization**: `_ms_from_optional()` converts seconds (`< 10_000`) to milliseconds.
+- **Errors**: Malformed JSON, invalid base64, or zlib errors raise `ProviderBadResponse`.
 
 ```bash
-# offline unit tests (fast, no browser, no network)
-python -m pytest Test/test_qqmusic_standalone.py -q -m "not integration"
-
-# real integration tests (needs China-reachable IP)
-QQ_RUN_INTEGRATION=1 python -m pytest Test/test_qqmusic_standalone_integration.py -q
+curl "http://localhost:7860/v2/lyrics?artist=Jay+Chou&song=Qing+Hua+Ci&sequence=9&tier=word"
 ```
 
-### Environment variables
+---
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `QQ_TIMEOUT_SECONDS` | `15.0` | HTTP request timeout |
-| `QQ_MAX_CONNECTIONS` | `20` | HTTP connection pool size |
-| `QQ_MAX_KEEPALIVE` | `10` | Keep-alive connections |
-| `QQ_BASE_URL` | `https://y.qq.com` | QQ Music origin |
-| `QQ_MAX_SEARCH_RESULTS` | `5` | Candidates parsed |
-| `QQ_MAX_CANDIDATES` | `3` | Candidates tried |
-| `QQ_CACHE_TTL_SECONDS` | `300` | In-memory cache TTL |
-| `QQ_RUN_INTEGRATION` | unset | Set `1` to enable integration tests |
-| `PROXY_URL` | unset | Full proxy URL (e.g. `http://user:pass@host:port`) |
-| `PROXY_USER` | unset | Proxy username (used with PROXY_PASS/PROXY_HOST/PROXY_PORT) |
-| `PROXY_PASS` | unset | Proxy password |
-| `PROXY_HOST` | unset | Proxy host |
-| `PROXY_PORT` | `80` | Proxy port |
+## Kuwo (`16`, `kuwo`)
 
-> ⚠️ **Proxy credentials are NOT hardcoded.** Set them via environment variables when testing. QQ Music's `musicu.fcg` may return code `2001` if the proxy adds `X-Forwarded-For` headers — use a proxy that doesn't forward client IPs, or test from a China-reachable network without a proxy.
+- **Search**: `GET https://search.kuwo.cn/r.s` (HTTPS) with `Referer: https://m.kuwo.cn/`. Scores up to 10 results, penalizing variant markers (`remix`, `live`, `cover`, `instrumental`, `伴奏`, `现场`, etc.), and tries up to 8 candidates.
+- **Lyrics**: `GET https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId={rid}&httpsStatus=1` (`httpsStatus=1` is required by the upstream API).
+- **Parsing**: Converts `data.lrclist[]` (`lineLyric`, `time` seconds) into timed lines with `end_time` filled from the next line's start.
 
 ---
 
-## Test strategy
+## NetEase (`4`, `netease`)
 
-`Test/test_qqmusic_standalone.py` runs fully offline (no browser, no network):
-
-- `TestLyricsResult` — canonical schema round-trip, `is_success`, `is_empty`.
-- `TestExtractionStats` — metrics serialization.
-- `TestServiceLayer` — cache TTL/hit/miss, delegation to extractor, health,
-  clear_cache.
-- `TestConfig` — defaults.
-
-`Test/test_qqmusic_standalone_integration.py` launches real httpx requests
-against `u.y.qq.com/cgi-bin/musicu.fcg` and is skipped by default.
-
----
-
-## Environmental note
-
-QQ Music's API (`u.y.qq.com/cgi-bin/musicu.fcg`) returns HTTP 500 from this
-Kali Linux / India environment — likely IP/geo-based blocking by Tencent. The
-code is correct; it simply cannot reach the platform from here. Test from a
-China-reachable network to validate end-to-end.
-
-When reachable, expected latency is ~2–5 s per song (vs 30–90 s with
-Playwright), and the service can handle many concurrent requests on 512 MB RAM.
-
----
-
-## Canonical output schema
-
-`LyricsResult.to_dict()` matches Lyrica's `build_result`:
-
-```json
-{
-  "source": "qqmusic_standalone",
-  "artist": "周杰伦",
-  "title": "青花瓷",
-  "lyrics": "...",
-  "hasTimestamps": true,
-  "timed_lyrics": [
-    {"text": "...", "start_time": 1000, "end_time": 5000, "id": "qq_0",
-     "words": [{"text": "...", "start": 1000, "end": 2000}]}
-  ],
-  "songId": "000xxxxxxx",
-  "album": "...",
-  "strategy": "candidate_network",
-  "cache_hit": false
-}
-```
-
-QQ Music lyrics include per-word timestamps via QRC format, so word-level
-(karaoke) sync is available when the API returns them.
-
----
-
-## Promotion path
-
-Promote to `src/sources/qqmusic_fetcher.py` only when:
-
-- [ ] Unit tests pass offline.
-- [ ] Integration tests pass on a China-reachable network.
-- [ ] Success rate > 70%, cold latency < 5 s.
-- [ ] A thin `BaseFetcher` adapter wraps `QQMusicService`.
-- [ ] Registered in `ALL_FETCHERS` behind a feature flag.
-
----
-
-## Files
-
-```
-services/qqmusic_standalone/
-├── __init__.py
-├── config.py          # HttpConfig, ServiceConfig, env overrides
-├── models.py          # LyricsResult, TimedLine, ExtractionStats
-├── extractor.py       # httpx-based QQ Music API extractor (musicu.fcg)
-├── qrc_decrypt.py     # QRC Triple-DES + zlib decryption + QRC parser
-├── service.py         # QQMusicService (cache + stats + API)
-├── requirements.txt   # httpx
-└── (tests in ../Test/test_qqmusic_standalone.py)
-```
+- **Backend**: Calls `syncedlyrics.search(query, providers=["NetEase"])` inside `loop.run_in_executor(None, ...)` with `asyncio.wait_for(..., timeout=15.0)`.
+- **Parsing**: Uses `parse_lrc()` when `[` and `]` tags are present; otherwise returns plain text.
+- **Errors & caveats**:
+  - Timeouts raise `ProviderTimeout`; other exceptions raise `ProviderError` (without granular `429`/`401` status classification).
+  - If `syncedlyrics` is not installed (`ImportError`), logs an error and returns `None`.
+  - Runs outside `BaseFetcher`'s `httpx` pool and `proxy_policy`.

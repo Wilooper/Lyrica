@@ -1,129 +1,82 @@
-# Quickstart Guide
+# Quickstart
 
-This guide walks you from zero to your first working lyrics request in under 5 minutes.
-
----
+Start Lyrica and make your first requests in under two minutes.
 
 ## 1. Start the Server
 
-Make sure you have Python 3.11+ and dependencies installed (see [Installation](installation.md) if needed).
+```bash
+python run.py
+```
+
+By default, Lyrica listens on **`http://localhost:7860`** (override with `PORT`).
+
+You can also invoke Uvicorn directly:
 
 ```bash
-# Start the FastAPI server with Uvicorn
-uvicorn src.asgi:app --host 0.0.0.0 --port 5002
+uvicorn src.asgi:app --host 0.0.0.0 --port 7860
 ```
 
-*(You can also run `python run.py` if you prefer the local runner script.)*
+> **Note:** On first boot with `ADMIN_KEY` unset, Lyrica generates one atomically into `$LYRICA_DATA_DIR/admin_key` (mode `0o600`) without printing the secret value to stdout.
 
-Once started, open **`http://127.0.0.1:5002/docs`** in your browser to explore and test every endpoint interactively using Swagger UI.
-
----
-
-## 2. Check Server Health
-
-Verify the server is alive:
+## 2. Check Health
 
 ```bash
-curl -s http://127.0.0.1:5002/health
+curl http://localhost:7860/health
+curl http://localhost:7860/v2/health
 ```
 
-Expected response:
+## 3. Fetch Lyrics (`GET /v2/lyrics`)
 
-```json
-{
-  "status": "healthy",
-  "version": "2.0.0b1",
-  "service": "Lyrica",
-  "mode": "development",
-  "uptime_seconds": 4.2,
-  "timestamp": "2026-12-15T14:00:00+00:00"
-}
-```
-
----
-
-## 3. Check What Providers Are Available
-
-Ask the server which providers and sync tiers are active:
+Line-synced lyrics (default `tier=line`):
 
 ```bash
-curl -s http://127.0.0.1:5002/v2/capabilities
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow"
 ```
 
-This tells you which sources are loaded, whether AI translation (`"ai": true/false`) is configured, and which sync tiers (`plain`, `line`, `word`, `syllable`) are supported.
-
----
-
-## 4. Fetch Plain Lyrics
-
-Request plain text lyrics (`tier=plain`):
+Request word-synced lyrics, disallowing lower-tier fallback:
 
 ```bash
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&tier=plain"
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=word&allow_lower=false"
 ```
 
-Response:
-
-```json
-{
-  "v": 2,
-  "src": "lrclib",
-  "tier": "plain",
-  "artist": "Coldplay",
-  "title": "Yellow",
-  "text": "Look at the stars\nLook how they shine for you..."
-}
-```
-
----
-
-## 5. Fetch Synchronized Lyrics (`line` and `word`)
-
-### Line-Level Sync (Default)
-
-Each line in `lines` is a compact `[start_ms, text]` pair:
+Request plain lyrics with a minimal field subset:
 
 ```bash
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&tier=line"
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=plain&fields=lyrics,source,tier"
 ```
 
-### Word-Level Sync (Karaoke Mode)
-
-Request per-word timing with `tier=word`:
+Prefer specific providers and enable hedged fast mode:
 
 ```bash
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&tier=word"
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&sequence=lrclib,lrcmux&fast=true"
 ```
 
-Each line becomes `[start_ms, text, [[word_start_ms, word_text], ...]]`. If no provider has word-level timing for that song, Lyrica automatically falls back to `line` or `plain` unless you pass `&allow_lower=false`.
-
----
-
-## 6. Trim the Payload (`lite` and `fields`)
-
-For mobile or bandwidth-constrained clients, you can shrink the JSON response:
+## 4. Explore Capabilities & Interactive Docs
 
 ```bash
-# Drop metadata fields (src, artist, title, dur)
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&lite=true"
-
-# Keep only specific fields (v and tier are always included)
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&fields=lines"
+curl http://localhost:7860/v2/capabilities
 ```
 
----
+Open **`http://localhost:7860/docs`** (Swagger UI) or **`http://localhost:7860/redoc`** in your browser (disable with `LYRICA_DOCS=false`).
 
-## 7. Translate or Romanize Lyrics
+## 5. Run Translation / Romanization (Optional)
 
-If `GROQ_API_KEY` is configured on the server, you can translate or romanize lyrics into a supported language (e.g. `es`, `fr`, `hi`, `ja`, `ko`):
+Set `GROQ_API_KEY` in `.env` (comma-separated keys supported for rotation), then:
 
 ```bash
-curl -s "http://127.0.0.1:5002/v2/lyrics?artist=Coldplay&song=Yellow&translate=true&lang=es"
+curl "http://localhost:7860/v2/lyrics?artist=YOASOBI&song=Idol&translate=true&romanize=true&lang=en"
 ```
 
----
+## 6. Run the Built-in Benchmark
+
+```bash
+python -m src.cli bench
+```
+
+This runs a bounded local synthetic benchmark and recommends a `LYRICA_PROFILE` (`low`, `balanced`, or `high`).
 
 ## Next Steps
 
-- Learn every parameter in [v2 Lean API](../api/v2.md) and [API Overview](../api/overview.md).
-- Explore how Lyrica caches and scales under load in [Architecture Overview](../architecture/overview.md).
+- [Self-Hosting Guide](selfhost.md) — CLI wizard, backups, cache migration, and diagnostics
+- [Environment Variables](../configuration/environment.md) — all runtime settings
+- [API Reference](../api/lyrics.md) — complete `/v2/lyrics` parameter specification

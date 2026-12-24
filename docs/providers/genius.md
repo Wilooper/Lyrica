@@ -1,82 +1,37 @@
-# Genius Lyrics Provider (`genius`)
+# Genius
 
-Genius is the world's largest repository of song lyrics and musical knowledge. In Lyrica, the Genius integration (`src/sources/genius_fetcher.py`) provides high-fidelity plain text lyrics with section markers (`[Verse 1]`, `[Chorus]`, `[Bridge]`, etc.).
+- **ID**: `1` (`genius`)
+- **Implementation**: `src/sources/genius_fetcher.py` (`GeniusFetcher`)
+- **Tiers**: `plain` (`P`)
+- **Flags**: `not_found_is_404 = False`, `cost_per_fetch = 1`, `fetch_by_id = No`
+- **Regions / Scripts**: Global
 
----
+## How It Works
 
-## Technical Architecture
+The official Genius API does not return lyrics text directly; it returns metadata including the song's web URL. `GeniusFetcher` follows a multi-step flow:
 
-The Genius API does not return full lyrics text in its JSON search endpoints; it only returns metadata including the song's canonical web page URL (`genius.com/<slug>-lyrics`). 
+1. **Official API search (optional)**: If `GENIUS_TOKEN` is set, calls `GET https://api.genius.com/search?q={song} {artist}` with `Authorization: Bearer {GENIUS_TOKEN}`.
+2. **Public search fallback**: If `GENIUS_TOKEN` is unset or the official search returns no hits, calls `GET https://genius.com/api/search/multi?q={song} {artist}` with rotating browser-like headers.
+3. **Candidate selection**: `_find_best_match()` prefers an exact artist + title match, then an artist match, then the first song hit (downstream confidence verification in `src/core/verifier.py` rejects wrong songs).
+4. **Page scraping**: Calls `self.http_get(page_url, allow_404=True)` and extracts lyrics across multiple `<div data-lyrics-container="true">` elements by tracking nested `<div>` depth (avoiding premature truncation at inner `</div>` tags). UI elements marked `data-exclude-from-selection="true"`, contributor headers, and trailing `Embed` footers are stripped.
+5. **Preloaded state fallback**: If container parsing yields no lyrics, `_extract_preloaded_lyrics()` checks `window.__PRELOADED_STATE__` JSON embedded in the page.
 
-Lyrica resolves Genius lyrics via a 2-step process:
+## Configuration
 
-```mermaid
-sequenceDiagram
-    participant App as Lyrica Server
-    participant GAPI as Genius Search API
-    participant GWeb as Genius Web Server
+| Environment Variable | Required | Description |
+|---|---|---|
+| `GENIUS_TOKEN` | No | Genius client access token from `genius.com/api/clients`. Enables the official `/search` API before falling back to public search. |
 
-    alt GENIUS_TOKEN Provided
-        App->>GAPI: GET https://api.genius.com/search?q=... (Bearer token)
-    else No Token Configured
-        App->>GWeb: GET https://genius.com/api/search/multi?q=... (Public Web API)
-    end
-    Note over App: Match best artist & title hit
-    App->>GWeb: GET https://genius.com/<slug>-lyrics (Browser Headers + Rotating UA)
-    Note over App: Depth-Tracking Parser Extracts Containers
-    Note over App: Strip Excluded Badges & Normalize Whitespace
-    App-->>App: Assembled Clean Lyrics
+## Usage
+
+```bash
+curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&sequence=1&tier=plain"
 ```
 
----
+## Notes & Known Limitations
 
-## The Depth-Tracking HTML Parser
-
-### The Missing Verse Problem
-Genius stores lyrics fragmented across multiple `<div data-lyrics-container="true">` elements. Each container contains deeply nested `<div>`, `<a>`, and `<span>` elements for user annotations, editorial notes, and advertisements.
-
-A standard regex such as:
-```python
-# BROKEN — Terminates on first inner </div>
-re.findall(r'<div data-lyrics-container="true">(.*?)</div>', html)
-```
-terminates prematurely at the first nested closing tag, truncating verses and causing incomplete lyrics.
-
-### The Solution in Lyrica
-Lyrica implements a **depth-tracking parser** (`_extract_container_contents`) that tracks opening and closing div depths linearly without requiring heavy parsing libraries like `BeautifulSoup`:
-
-1. Identifies opening `<div data-lyrics-container="true">` tags.
-2. Tracks nested `<div>` increments and `</div>` decrements until the container boundary is found.
-3. Completely captures every verse, chorus, and outro container.
-
----
-
-## Noise & Artifact Exclusion
-
-Genius injects non-lyric UI artifacts into song pages. Lyrica automatically eliminates:
-- **Contributor Badges**: Elements marked with `data-exclude-from-selection="true"` (e.g. `271 Contributors`, translation dropdowns).
-- **Embed Counters**: Trailing `150 Embed` footers.
-- **Special Unicode Spacing**: Replaces non-standard four-per-em spaces (`\u2005`), non-breaking spaces (`\xa0`), and zero-width spaces (`\u200b`, `\u200c`) with standard UTF-8 whitespace.
-- **HTML Entities**: Decodes `&amp;`, `&quot;`, `&#x27;` into plain text.
-
----
-
-## Configuration & Authentication
-
-Genius works **with or without** an API key:
-
-```ini
-# Optional: Genius Client Access Token
-# Register at: https://genius.com/api/clients
-GENIUS_TOKEN=your_token_here
-```
-
-- **With `GENIUS_TOKEN`**: Queries the official API endpoint `https://api.genius.com/search`.
-- **Without `GENIUS_TOKEN`**: Automatically falls back to the public web search endpoint `https://genius.com/api/search/multi`.
-
----
-
-## Avoiding Bot Detection
-Genius employs Cloudflare rate limiting on web page scraping. Lyrica mitigates blocks via:
-1. **User-Agent Rotation**: Automatically cycles realistic browser User-Agent headers across Chrome, Firefox, and Safari.
-2. **Global Proxy Pool**: Configure `PROXY_URL` in `.env` to route requests through residential proxies.
+- Genius provides **plain lyrics only** (no timestamps).
+- `song_id` is not currently included in `build_result()`, and `fetch_by_id()` is not implemented.
+- When `GENIUS_TOKEN` is unset, `headers_api` is initialized to `{}` and the `/songs/{id}` fallback step is skipped cleanly without raising `UnboundLocalError`.
+- The official API and `_public_search()` helpers currently use `get_http_client()` directly rather than `self.http_get()`, and log/return `[]` on HTTP errors instead of propagating `ProviderError`.
+- Page scraping requires at least 5 words to be accepted; shorter results are treated as empty.

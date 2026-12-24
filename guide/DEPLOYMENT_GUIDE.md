@@ -1,312 +1,146 @@
-# 🚀 Lyrica — Production Deployment Guide
+# Deployment Guide — Self-Hosting Lyrica in 512 MB RAM (`2.0.0b1`)
 
-This guide provides comprehensive, step-by-step instructions for deploying **Lyrica** across various cloud hosting platforms, container environments, and self-hosted Linux VPS setups.
-
----
-
-## 📌 Table of Contents
-
-1. [Environment Setup & Secrets](#environment-setup--secrets)
-2. [Option 1: Docker & Docker Compose (Recommended)](#option-1-docker--docker-compose-recommended)
-3. [Option 2: Self-Hosted Linux VPS (Gunicorn + Nginx + SSL)](#option-2-self-hosted-linux-vps-gunicorn--nginx--ssl)
-4. [Option 3: Render.com](#option-3-rendercom)
-5. [Option 4: Hugging Face Spaces (Docker / Python)](#option-4-hugging-face-spaces-docker--python)
-6. [Option 5: Railway.app](#option-5-railwayapp)
-7. [Option 6: Vercel (Serverless / WSGI)](#option-6-vercel-serverless--wsgi)
-8. [Option 7: Fly.io](#option-7-flyio)
-9. [Option 8: Koyeb / Heroku](#option-8-koyeb--heroku)
-10. [Production Tuning & Best Practices](#production-tuning--best-practices)
+Lyrica `2.0.0b1` is tuned to run comfortably on a **single 512 MB RAM container** (measured locally: `~57 MB` baseline RSS, `~71 MB` post-benchmark RSS under 200 concurrent L1 requests).
 
 ---
 
-## 🔑 Environment Setup & Secrets
+## 1. The 512 MB RAM Budget Math
 
-Before deploying to any platform, configure your environment variables:
+Why does `WEB_CONCURRENCY=1` + `LYRICA_PROFILE=low` matter so much?
 
-```env
-# Mandatory for Admin Endpoints
-ADMIN_KEY=your_super_secret_admin_key_123
+| Component | `low` profile (`<= 512 MB`) | `balanced` profile (`< 2 GB`) |
+|-----------|-----------------------------|-------------------------------|
+| Workers (`WEB_CONCURRENCY`) | `1` | `min(2, cpus)` |
+| Python + FastAPI + httpx baseline | ~57 MB | ~57 MB × workers |
+| L1 byte-bounded LRU (`LYRICA_L1_MAX_MB`) | **32 MB** | 96 MB |
+| Lookup concurrency (`LYRICA_MAX_CONCURRENT_LOOKUPS`) | **8** | 30 |
+| `httpx` keepalive pool (`LYRICA_HTTPX_KEEPALIVE`) | **10** | 25 |
+| Hedged `fast` parallel (`LYRICA_FAST_MAX_PARALLEL`) | **1** | 2 |
+| Startup warmup (`LYRICA_WARMUP`) | `false` | `true` |
 
-# Optional Source Tokens
-GENIUS_TOKEN=your_genius_client_token
-MUSIXMATCH_TOKEN=your_musixmatch_client_token
-
-# Groq LLM Translation Keys (Comma-separated for round-robin)
-# Note: Groq may deprecate or remove support for specific models at any time.
-# Override GROQ_MODEL with any available Groq model if the default is removed.
-GROQ_API_KEY=gsk_key1,gsk_key2
-GROQ_MODEL=openai/gpt-oss-120b
-
-
-# Proxy Pool (Protects against data center IP blocks on YouTube/Genius)
-PROXY_URL=http://user:pass@proxy1.com:8080,socks5://proxy2.com:1080
-YT_PROXY_URL=http://user:pass@ytproxy.com:8080
-
-# YouTube Cookies / Headers (For hosted cloud servers)
-YT_COOKIES_PATH=/app/security/cookies.txt
-YT_HEADERS_PATH=/app/security/headers_auth.json
-
-# Cache & Rate Limiter Configuration
-RATE_LIMIT_STORAGE_URI=memory://
-CACHE_TTL=86400
-LOG_LEVEL=INFO
+With **1 worker** and `LYRICA_PROFILE=low`:
+```text
+  ~60 MB  Python + FastAPI + 16–19 fetchers
++  32 MB  L1 cache cap (LYRICA_L1_MAX_MB)
++  ~40 MB  Headroom for JSON parsing, SQLite WAL, & TLS buffers
+---------
+ ~132 MB  Typical steady-state RSS  (plenty of safety margin inside 512 MB!)
 ```
 
+Running **2 workers** doubles the baseline RSS, duplicates the L1 cache, and spawns extra SQLite writer threads — which is how 512 MB containers get OOM-killed.
+
+> [!NOTE]
+> `src/core/profiles.py:114` auto-selects `low` whenever cgroup memory is `<= 512 MB`, and `run.py` uses `resolve_profile().workers` as the default for `WEB_CONCURRENCY`. Setting `LYRICA_PROFILE=low` and `WEB_CONCURRENCY=1` explicitly in cloud dashboards makes it unmistakable.
+
 ---
 
-## 🐳 Option 1: Docker & Docker Compose (Recommended)
+## 2. Option A — Docker Minimal (No Redis, Easiest)
 
-Lyrica includes a production-ready **multi-stage Dockerfile** and preconfigured `docker-compose.yml` with Redis sidecar, resource constraints, health checks, and a read-only root filesystem.
-
-### Quick Start with Docker Compose
-
-The easiest way to deploy Lyrica in production with Redis L2 caching:
+Best for personal / small-team self-hosting (10–500 req/hr). Uses L1 RAM + L3 disk JSON + SQLite WAL routing index on a Docker volume.
 
 ```bash
-# 1. Clone repository and set up environment
-git clone https://github.com/Wilooper/Lyrica.git
-cd Lyrica
-cp .env.example .env
-
-# 2. Start Lyrica API + Redis in background
-docker compose up -d
-
-# 3. Check container status & follow logs
-docker compose ps
-docker compose logs -f lyrica
+docker compose -f docker-compose.minimal.yml up -d --build
 ```
 
-The production compose environment provides:
-- **Lyrica API** (`lyrica-api`): Gunicorn gevent workers, handling 2,000+ concurrent connections per worker
-- **Redis sidecar** (`lyrica-redis`): L2 cache & shared rate limiter with LRU eviction and persistence
-- **Security Hardening**: `read_only` filesystem, `no-new-privileges`, dropped capabilities, unprivileged `lyrica` user
-- **Resource Limits**: CPU (2.0) and Memory (1GB) caps to prevent noisy-neighbor starvation
+What `docker-compose.minimal.yml` configures for you:
+- Exposes port `7860` (`${PORT:-7860}:7860`)
+- Persistent volume `lyrica-data:/data` (`LYRICA_DATA_DIR=/data`)
+- Hardened container: `read_only: true`, `tmpfs: /tmp:size=64M`, `security_opt: [no-new-privileges:true]`
+- Health check hitting `GET http://localhost:7860/health`
 
-### Using Docker CLI (Standalone)
+To cap RAM to 512 MB, run with `LYRICA_PROFILE=low`:
+```bash
+LYRICA_PROFILE=low docker compose -f docker-compose.minimal.yml up -d --build
+```
 
-1. **Build the Production Image**:
-   ```bash
-   docker build -t lyrica:1.5.0 .
+Check health:
+```bash
+curl -s http://localhost:7860/health/ready | python -m json.tool
+```
+
+---
+
+## 3. Option B — Docker + Redis (`volatile-lru`)
+
+Recommended when running **multiple workers**, sharing cache across restarts/replicas, or keeping disk ephemeral.
+
+```bash
+docker compose --profile redis up -d --build
+```
+
+### Why `volatile-lru` (and NOT `allkeys-lru`)?
+In `docker-compose.yml`, Redis runs with `--maxmemory 256mb --maxmemory-policy volatile-lru`.
+- **`volatile-lru`** only evicts keys that have a TTL (like cached lyrics `lyrica:lyrics:*`).
+- **`allkeys-lru`** could silently evict **non-TTL** provider health/state keys (`lyrica:prov:*`), resetting circuit breakers and holds.
+
+If you connect an external Redis instance (e.g., Upstash / Render Redis / ElastiCache), `python -m src.cli doctor` will check its eviction policy and warn you if it sees `allkeys-lru`.
+
+---
+
+## 4. Option C — Render (`render.yaml`)
+
+Lyrica ships with `render.yaml` (`UNTESTED TEMPLATE`):
+
+### Free Plan (`plan: free` — 512 MB RAM, Ephemeral Disk)
+- Render does **not** allow persistent disks on `plan: free`.
+- `render.yaml` uses:
+  - `runtime: docker`
+  - `plan: free`
+  - `healthCheckPath: /health`
+  - `PORT=7860`
+  - `LYRICA_PROFILE=low`
+  - `WEB_CONCURRENCY=1`
+  - `LYRICA_DATA_DIR=/data`
+  - `TRUST_PROXY=1`
+- Trade-off: on every redeploy/restart, L3 disk cache and `provider_index.sqlite` reset. (Optionally attach an external `REDIS_URL` to keep cache warm across deploys.)
+
+### Starter Plan (`plan: starter` — Persistent Disk)
+To keep cache and provider index across deploys on Render:
+1. Change `plan: free` → `plan: starter` in `render.yaml`.
+2. Uncomment the `disk:` block:
+   ```yaml
+   disk:
+     name: lyrica-data
+     mountPath: /data
+     sizeGB: 1
    ```
-
-2. **Run Container**:
-   ```bash
-   docker run -d \
-     --name lyrica_api \
-     -p 7860:7860 \
-     --env-file .env \
-     -v $(pwd)/cache_data:/app/cache_data \
-     lyrica:1.5.0
-   ```
+3. Set `ADMIN_KEY` as a secret env var in the Render dashboard so it stays stable across deploys.
 
 ---
 
-## 🖥️ Option 2: Self-Hosted Linux VPS (Gunicorn + Nginx + SSL)
+## 5. Production Environment Checklist
 
-Tested on **Ubuntu 22.04 / 24.04 LTS**.
+Set these secrets/flags via your platform's secret manager (never commit `.env`):
 
-### 1. System Setup & Dependencies
+| Variable | Recommended Value | Why |
+|----------|-------------------|-----|
+| `LYRICA_ENV` | `production` | Enables production L1 TTL cap & hides raw exception details |
+| `LYRICA_PROFILE` | `low` (512 MB) / `balanced` (1–2 GB) | Tunes L1 bytes, concurrency, httpx pool |
+| `WEB_CONCURRENCY` | `1` (on 512 MB) | Avoids duplicate worker RSS |
+| `ADMIN_KEY` | Strong random secret | Protects `/admin/*`, `/cache/clear`, `/v2/proxy/*`, `/config/*` |
+| `TRUSTED_PROXIES` | Your reverse proxy CIDR(s) | Required for safe `X-Forwarded-For` & `CF-IPCountry` handling |
+| `LYRICA_DATA_DIR` | `/data` | Keeps cache, SQLite index, and `admin_key` in one mount |
+| `REDIS_URL` | Optional `rediss://...` | Shared L2 cache & atomic Lua token bucket/SWRR |
+| `GROQ_API_KEY` | Optional `gsk_...` (comma-separated) | Enables `translate=true` / `romanize=true` |
+| `LYRICA_METRICS` | `true` (optional) | Enables Prometheus `GET /metrics` (admin-gated by default) |
+
+---
+
+## 6. Post-Deploy Verification
 
 ```bash
-sudo apt update && sudo apt upgrade -y
-sudo apt install python3-pip python3-venv nginx certbot python3-certbot-nginx git -y
+# 1. Liveness & readiness
+curl -s https://your-host/health | python -m json.tool
+curl -s https://your-host/health/ready | python -m json.tool
+
+# 2. Capabilities (check which providers & AI loaded)
+curl -s https://your-host/v2/capabilities | python -m json.tool
+
+# 3. Admin self-diagnostic (offline check)
+curl -s -H "Authorization: Bearer $ADMIN_KEY" "https://your-host/admin/doctor" | python -m json.tool
+
+# 4. Web status dashboard
+# Open https://your-host/admin/status in your browser
 ```
 
-### 2. Clone Repository & Setup Virtual Environment
-
-```bash
-cd /var/www
-sudo git clone https://github.com/Wilooper/Lyrica.git
-cd Lyrica
-
-sudo python3 -m venv venv
-sudo ./venv/bin/pip install -r requirements.txt
-
-sudo cp .env.example .env
-sudo nano .env   # Set ADMIN_KEY, GROQ_API_KEY, PROXY_URL
-```
-
-### 3. Create Systemd Service (`/etc/systemd/system/lyrica.service`)
-
-Create service file:
-
-```ini
-[Unit]
-Description=Lyrica REST API Service
-After=network.target
-
-[Service]
-User=www-data
-Group=www-data
-WorkingDirectory=/var/www/Lyrica
-ExecStart=/var/www/Lyrica/venv/bin/gunicorn -w 4 -b 127.0.0.1:9999 --timeout 120 run:app
-Restart=always
-RestartSec=5
-EnvironmentFile=/var/www/Lyrica/.env
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start service:
-
-```bash
-sudo chown -R www-data:www-data /var/www/Lyrica
-sudo systemctl daemon-reload
-sudo systemctl enable lyrica
-sudo systemctl start lyrica
-sudo systemctl status lyrica
-```
-
-### 4. Configure Nginx Reverse Proxy (`/etc/nginx/sites-available/lyrica`)
-
-```nginx
-server {
-    server_name lyrica.yourdomain.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:9999;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 120s;
-        proxy_connect_timeout 120s;
-    }
-}
-```
-
-Enable site & reload Nginx:
-
-```bash
-sudo ln -s /etc/nginx/sites-available/lyrica /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl reload nginx
-```
-
-### 5. Obtain Free SSL Certificate (Certbot)
-
-```bash
-sudo certbot --nginx -d lyrica.yourdomain.com
-```
-
----
-
-## ☁️ Option 3: Render.com
-
-1. Push your repository to GitHub.
-2. Log in to [Render Dashboard](https://dashboard.render.com/) and click **New +** → **Web Service**.
-3. Connect your `Lyrica` GitHub repository.
-4. Set settings:
-   - **Environment**: `Python 3`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `gunicorn -w 4 -b 0.0.0.0:9999 run:app`
-5. Under **Environment Variables**, add:
-   - `ADMIN_KEY`
-   - `GROQ_API_KEY`
-   - `PROXY_URL` (Recommended for data center IPs)
-6. Click **Create Web Service**.
-
----
-
-## 🎨 Option 4: Hugging Face Spaces (Docker / Python)
-
-1. Create a new Space on [Hugging Face](https://huggingface.co/new-space).
-2. Choose **SDK**: `Docker` or `Gradio/Blank`.
-3. If using Docker, upload your `Dockerfile` and repository files.
-4. Under Space Settings → **Variables and Secrets**, add your `.env` variables (`ADMIN_KEY`, `GROQ_API_KEY`, `PROXY_URL`).
-5. Ensure your Dockerfile exposes port `7860` (Hugging Face default) or set:
-   ```dockerfile
-   EXPOSE 7860
-   CMD ["gunicorn", "-w", "4", "-b", "0.0.0.0:7860", "run:app"]
-   ```
-
----
-
-## 🚂 Option 5: Railway.app
-
-1. Install Railway CLI or connect via GitHub on [Railway.app](https://railway.app/).
-2. Click **New Project** → **Deploy from GitHub repo**.
-3. Select `Lyrica`.
-4. Add Environment Variables under **Variables**.
-5. Railway automatically detects `requirements.txt` and uses `Procfile` or start command:
-   `gunicorn -w 4 -b 0.0.0.0:$PORT run:app`
-
----
-
-## ⚡ Option 6: Vercel (Serverless / WSGI)
-
-Create a `vercel.json` file in your repository root:
-
-```json
-{
-  "version": 2,
-  "builds": [
-    {
-      "src": "run.py",
-      "use": "@vercel/python"
-    }
-  ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "run.py"
-    }
-  ]
-}
-```
-
-Add your environment variables in Vercel Project Settings and run `vercel --prod`.
-
----
-
-## ✈️ Option 7: Fly.io
-
-1. Install Fly CLI (`flyctl`).
-2. Run `fly launch` in project directory.
-3. Configure `fly.toml`:
-   ```toml
-   app = "lyrica-api"
-   primary_region = "iad"
-
-   [build]
-
-   [http_service]
-     internal_port = 9999
-     force_https = true
-     auto_stop_machines = false
-     auto_start_machines = true
-     min_machines_running = 1
-   ```
-4. Set secrets:
-   ```bash
-   fly secrets set ADMIN_KEY="your_key" GROQ_API_KEY="gsk_key" PROXY_URL="http://..."
-   ```
-5. Deploy with `fly deploy`.
-
----
-
-## 🚀 Option 8: Koyeb / Heroku
-
-### Procfile (for Heroku & Koyeb)
-
-Create a `Procfile` in project root:
-
-```
-web: gunicorn -w 4 -b 0.0.0.0:$PORT run:app
-```
-
-Deploy via git push:
-```bash
-heroku create lyrica-api
-git push heroku main
-```
-
----
-
-## ⚙️ Production Tuning & Best Practices
-
-1. **Proxy Pool**: Hosted cloud environments (AWS, GCP, Render, HF) are frequently blocked by YouTube and Genius. Always set `PROXY_URL` in `.env` to route requests through proxy servers.
-2. **Gunicorn Workers**: Use `(2 * CPU cores) + 1` workers. For a 2-core VPS, use `-w 5`.
-3. **Redis Rate Limiting**: In high-concurrency environments, switch `RATE_LIMIT_STORAGE_URI` from `memory://` to Redis (`redis://localhost:6379/0`) to share rate limit counters across workers.
-4. **Cache Persistence**: Ensure `cache_data/` directory is mounted on a persistent volume if using ephemeral containers.
+Next: [USER_GUIDE.md](USER_GUIDE.md) · [SETUP_GUIDE.md](SETUP_GUIDE.md) · [WORD_SYNC_GUIDE.md](WORD_SYNC_GUIDE.md) · [TRANSLATION_GUIDE.md](TRANSLATION_GUIDE.md)

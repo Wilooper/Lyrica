@@ -1,54 +1,56 @@
 # Troubleshooting & FAQ
 
-This guide addresses common questions, error codes, and troubleshooting steps.
+Start with the built-in diagnostic command:
 
----
+```bash
+python -m src.cli doctor
+```
 
-## Frequently Asked Questions
+## Common Warnings & Errors
 
-### 1. Why are some Genius lyrics missing verses?
-**Resolved in v1.5.0**: Older versions of the Genius fetcher used a non-greedy regex (`(.*?)</div>`) that halted prematurely on inner annotation tags. In v1.5.0, a tag-depth tracking parser (`_extract_container_contents`) was introduced that tracks nested opening and closing div depths to reliably extract complete verses, choruses, and outros without truncation.
+### `Fetcher 'melon' unavailable: No module named 'selectolax'`
 
-### 2. Why am I receiving `403 Forbidden` on `/cache/clear` or admin endpoints?
-Administrative routes require the `ADMIN_KEY` configured in `.env`. Ensure you pass it via the `X-ADMIN-KEY` header or `?key=` query parameter. If `ADMIN_KEY` is not set in `.env`, all administrative actions are locked for security.
+`selectolax` is an optional HTML parser used only by the Korean `melon` provider. Install it to enable `melon`:
 
-### 3. Why is YouTube Music missing from the provider list?
-YouTube Music is temporarily disabled while its fetcher is rebuilt; the previous 3-layer implementation added latency without reliable output. It is not loaded, so `sequence=youtube` will not use it. Use LRCLIB or Lrcmux instead. `YT_PROXY_URL` and `YT_COOKIES_PATH` remain reserved for the rebuilt fetcher.
+```bash
+pip install selectolax
+```
 
-### 4. Why is Apple Music returning `None` or skipped?
-Apple Music requires an Apple Music Developer JWT token. If `APPLE_MUSIC_DEVELOPER_TOKEN` is not set in `.env`, Lyrica does not load the Apple Music fetcher at startup. Word and syllable requests then fall back to Lrcmux (or return `tier_unavailable` with `allow_lower=false`); they do not fan out to line-only providers.
+If you don't need `melon`, Lyrica runs normally with the remaining active providers.
 
-### 5. How do I prevent Groq LLM rate limits during lyrics translation?
-Groq enforces strict per-minute token and request limits. To avoid 429 errors:
-1. Provide **multiple Groq API keys** in `GROQ_API_KEY`, separated by commas:
-   ```ini
-   GROQ_API_KEY=gsk_key1,gsk_key2,gsk_key3
-   ```
-   Lyrica's `GroqKeyManager` automatically round-robins across all keys and enforces cooldown periods on individual keys if they encounter a 429.
-2. Translation outputs are cached in the translation cache tier, so identical requests never hit the Groq API twice.
+### Redis unavailable / `redis` package missing
 
-### 6. How do I change the server port?
-- **Local Dev Server**: Set `PORT=XXXX` in `.env` or run `PORT=8000 python run.py`.
-- **Docker Compose**: Set `PORT=8080` in `.env` or edit the ports mapping in `docker-compose.yml`.
-- **Gunicorn**: Pass `-b 0.0.0.0:XXXX` to Gunicorn.
+Redis L2 caching is completely optional. Without `REDIS_URL` or the `redis` package, Lyrica automatically runs with **L1 memory LRU + L3 disk JSON + SQLite WAL routing index**. If Redis goes down after startup, Lyrica logs a warning and fails open with exponential backoff retries (`5s` → `60s`).
 
----
+### Redis `allkeys-lru` warning
 
-## Diagnostic Checklist
+Configure Redis with `--maxmemory-policy volatile-lru` instead of `allkeys-lru`. `allkeys-lru` can evict keys without TTLs (such as provider state/config). See [Docker Deployment](../deployment/docker.md).
 
-If you encounter unexpected behavior:
+### `403 Forbidden` on admin endpoints
 
-1. **Check Server Health**:
-   ```bash
-   curl -s http://127.0.0.1:9999/health
-   ```
-2. **Inspect Cache Status**:
-   ```bash
-   curl -s http://127.0.0.1:9999/cache/stats
-   ```
-3. **Run Verification Test Suite**:
-   ```bash
-   python Test/run_all_tests.py
-   ```
-4. **Enable Debug Logging**:
-   Set `LOG_LEVEL=DEBUG` in `.env` to see detailed network traces and provider matching logs in the terminal.
+- Admin auth is accepted **only** via `Authorization: Bearer <ADMIN_KEY>` or `X-ADMIN-KEY: <ADMIN_KEY>`. Query parameter `?key=` is always rejected.
+- If `ADMIN_KEY` was not set in `.env`, read the auto-generated key from `$LYRICA_DATA_DIR/admin_key`.
+- Note: on Render `plan: free` without a persistent disk, auto-generated keys reset on restart — set `ADMIN_KEY` explicitly as an env var.
+
+### `429 Too Many Requests` (rate limit or admin lockout)
+
+- Public rate limits and admin brute-force lockouts track client IP (respecting `TRUSTED_PROXIES` and the rightmost untrusted `X-Forwarded-For` hop).
+- Admin lockout triggers after repeated failed auth attempts and temporarily returns `429` even for the valid key until the cooldown expires.
+
+### `503 Server busy, too many concurrent lookups`
+
+The per-worker lookup semaphore (`LYRICA_MAX_CONCURRENT_LOOKUPS`, profile default `low=8`, `balanced=30`, `high=80`) is saturated. Cached L1 hits still return immediately; uncached misses shed with `503` and `Retry-After: 5`. Increase `LYRICA_MAX_CONCURRENT_LOOKUPS` if you have RAM/CPU headroom.
+
+### `ai_unavailable` or translation/romanization skipped
+
+- Ensure `GROQ_API_KEY` is set in `.env` (comma-separated keys supported for automatic rotation and cooldowns).
+- Verify `lang` / `language` is in `SUPPORTED_LANGUAGES` (invalid languages return `400`).
+- If Groq returns HTTP 429, the key manager temporarily cools down the key and rotates to the next one.
+
+### `render.yaml` deploy fails with persistent disk error
+
+Render does not allow persistent disks on `plan: free`. Keep `disk:` commented out on `plan: free` (ephemeral `/data`) or upgrade to `plan: starter` and uncomment it. See [Cloud Deployment](../deployment/cloud.md).
+
+### `Test/test_tier_resolver.py` skips or fails
+
+The test checks `melon` when `selectolax` is available; install `selectolax` or ensure you are on the latest `2.0.0b1` test suite which skips/guards missing optional deps.

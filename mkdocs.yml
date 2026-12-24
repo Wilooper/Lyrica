@@ -1,5 +1,5 @@
 site_name: Lyrica
-site_description: High-performance lyrics aggregation API with word-level sync, AI translation, metadata, and multi-tier caching.
+site_description: High-performance FastAPI lyrics aggregation API with word-level sync, AI translation, multi-tier caching, and SWRR routing.
 site_author: Shaurya Singh & Lyrica Contributors
 site_url: https://wilooper.github.io/Lyrica/
 repo_name: Wilooper/Lyrica
@@ -56,6 +56,7 @@ nav:
       - Overview: getting-started/index.md
       - Quickstart: getting-started/quickstart.md
       - Installation: getting-started/installation.md
+      - Self-Hosting: getting-started/selfhost.md
   - API Reference:
       - Overview & Auth: api/overview.md
       - Lyrics API: api/lyrics.md
@@ -71,6 +72,9 @@ nav:
       - Genius: providers/genius.md
       - Apple Music: providers/apple-music.md
       - Community Sources: providers/community.md
+      - Melon (Utanet): providers/melon.md
+      - Chinese Sources: providers/qqmusic.md
+      - YouTube Music: providers/ytmusic.md
   - Configuration:
       - Environment Variables: configuration/environment.md
       - User Config (.lyrica.config): configuration/user-config.md
@@ -83,4 +87,5 @@ nav:
   - Troubleshooting:
       - FAQ & Diagnostics: troubleshooting/faq.md
   - Release Notes:
+      - Upgrading to v2: UPGRADING.md
       - v2-beta-rollout: release-notes/v2-beta-rollout.md

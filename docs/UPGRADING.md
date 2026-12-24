@@ -1,18 +1,46 @@
-# Upgrading Lyrica
+# Upgrading to Lyrica `2.0.0b1`
 
-## v2.0.0b1 (Cache v8 & Self-Hosting Overhaul)
+This guide summarizes breaking changes and migration steps when upgrading from older Lyrica releases (`1.x` / early `2.0` alphas).
 
-1. **Default Port**: Unified on `PORT=7860` across `run.py`, `Dockerfile`, and `docker-compose.yml` (previously `9999` in `run.py`).
-2. **Data Directory**: All persistent files (`cache_data/`, `provider_index.sqlite`, `provider_state.json`, `admin_key`) now live under `LYRICA_DATA_DIR` (`./data` locally, `/data` in Docker). Explicit `CACHE_DIR` continues to override the cache location.
-3. **Cache Version (`v8`)**: Raw cache keys are now song-identity-only. To migrate an existing disk cache without starting cold, run:
-   ```bash
-   python -m src.cli migrate-cache
-   ```
-4. **Redis Policy**: Switch Redis from `allkeys-lru` to `volatile-lru` so `lyrica:prov:*` provider health/hold keys are never evicted under memory pressure. Run `python -m src.cli doctor` to verify.
-5. **Removed Endpoints**:
-   - `/api/jiosaavn/search` and `/api/jiosaavn/play` now return `410 Gone` (Lyrica is lyrics-only).
-   - Documented-but-unimplemented `mood` / sentiment parameters have been removed from docs.
-6. **Config Validation**: Add `config_version = 2` to `.lyrica.config` `[general]` and validate with:
-   ```bash
-   python -m src.cli check
-   ```
+## Key Breaking Changes
+
+1. **FastAPI + Uvicorn (no Flask/Gunicorn)**
+   - Run with `python run.py` or `uvicorn src.asgi:app --host 0.0.0.0 --port 7860`.
+   - Default port is `7860` (`PORT`).
+2. **Cache schema `CACHE_VERSION = "v8"`**
+   - Identity-only raw keys and render-only view keys.
+   - Run `python -m src.cli migrate-cache` after upgrading if you keep an existing disk cache.
+3. **Single data directory (`LYRICA_DATA_DIR`)**
+   - Defaults to `./data` locally and `/data` in Docker.
+   - Stores `cache_data/`, `provider_index.sqlite`, `provider_state.json`, and auto-generated `admin_key`.
+4. **Stricter security defaults**
+   - `?key=` query auth is **removed**. Use `Authorization: Bearer <ADMIN_KEY>` or `X-ADMIN-KEY: <ADMIN_KEY>`.
+   - `/v2/proxy/set` and `/v2/proxy/remove` accept JSON bodies **only** (query param `?proxy=` removed).
+   - `ADMIN_KEY` is no longer printed in plaintext to stdout on auto-generation or `cli init`.
+   - `cache_stats()` no longer exposes raw Redis exception strings on public endpoints.
+   - `TRUSTED_PROXIES` governs `X-Forwarded-For` (rightmost untrusted hop) and `CF-IPCountry`.
+5. **Hardware-aware runtime profiles (`LYRICA_PROFILE`)**
+   - `run.py` now derives default `WEB_CONCURRENCY` from `resolve_profile().workers` (and lazily exports `app` for `run:app` / Vercel).
+   - Cgroup memory `<= 512 MB` now auto-selects `low` (instead of `balanced`).
+   - Profile defaults are enforced on L1 byte cap (`LYRICA_L1_MAX_MB`), lookup semaphore (`LYRICA_MAX_CONCURRENT_LOOKUPS`), `httpx` keepalive (`LYRICA_HTTPX_KEEPALIVE`), and `fast_max_parallel`.
+6. **Removed / retired endpoints**
+   - `/suggestion` removed.
+   - `/api/jiosaavn/*` return `410 Gone`.
+   - No Supabase / Postgres dependency exists in `2.0.0b1`.
+
+## Upgrade Checklist
+
+1. Pull the new code or Docker image and install updated dependencies (`pip install -r requirements.txt`).
+2. Update `.env` using `.env.example` (set `LYRICA_DATA_DIR`, `LYRICA_PROFILE`, `ADMIN_KEY`, and `TRUSTED_PROXIES` as needed).
+3. Update `.lyrica.config` to `config_version = 2` (compare with `.lyrica.config.example`).
+4. If using Redis, ensure `--maxmemory-policy volatile-lru`.
+5. On Render `plan: free`, set `WEB_CONCURRENCY=1`, `LYRICA_PROFILE=low`, and do not attach a `disk:` block.
+6. Run diagnostics and cache migration:
+
+```bash
+python -m src.cli check
+python -m src.cli doctor
+python -m src.cli migrate-cache
+```
+
+7. Restart the service and verify `/health` and `/v2/health`.
