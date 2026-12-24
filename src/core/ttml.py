@@ -42,9 +42,7 @@ class _TTMLScanner(HTMLParser):
         self._in_p = False
         self._p_attrs: dict[str, str] = {}
         self._p_chunks: list[str] = []
-        self._in_span = False
-        self._span_attrs: dict[str, str] = {}
-        self._span_chunks: list[str] = []
+        self._span_stack: list[tuple[dict[str, str], list[str]]] = []
         self._words: list[dict] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -55,36 +53,33 @@ class _TTMLScanner(HTMLParser):
             self._in_p = True
             self._p_attrs = attr_map
             self._p_chunks = []
-            self._in_span = False
-            self._span_attrs = {}
-            self._span_chunks = []
+            self._span_stack = []
             self._words = []
         elif tag == "span" and self._in_p:
-            self._in_span = True
-            self._span_attrs = attr_map
-            self._span_chunks = []
+            self._span_stack.append((attr_map, []))
 
     def handle_data(self, data: str) -> None:
         if not self._in_p:
             return
         self._p_chunks.append(data)
-        if self._in_span:
-            self._span_chunks.append(data)
+        for _attrs, chunks in self._span_stack:
+            chunks.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
-        if tag == "span" and self._in_p and self._in_span:
-            w_text = _collapse_ws("".join(self._span_chunks))
-            w_start = _time_to_ms(self._span_attrs.get("begin"))
-            if w_text and w_start is not None:
-                w_end = _time_to_ms(self._span_attrs.get("end"))
-                self._words.append({
-                    "text": w_text,
-                    "start": w_start,
-                    "end": w_end if w_end is not None else w_start,
-                })
-            self._in_span = False
-            self._span_chunks = []
+        if tag == "span" and self._in_p and self._span_stack:
+            span_attrs, span_chunks = self._span_stack.pop()
+            # Only record word timing for top-level spans (ignore nested ruby/translation spans).
+            if not self._span_stack:
+                w_text = _collapse_ws("".join(span_chunks))
+                w_start = _time_to_ms(span_attrs.get("begin"))
+                if w_text and w_start is not None:
+                    w_end = _time_to_ms(span_attrs.get("end"))
+                    self._words.append({
+                        "text": w_text,
+                        "start": w_start,
+                        "end": w_end if w_end is not None else w_start,
+                    })
         elif tag == "p" and self._in_p:
             line_text = _collapse_ws("".join(self._p_chunks))
             if line_text:
@@ -102,9 +97,8 @@ class _TTMLScanner(HTMLParser):
                         entry["words"] = self._words
                     self.timed.append(entry)
             self._in_p = False
-            self._in_span = False
+            self._span_stack = []
             self._p_chunks = []
-            self._span_chunks = []
             self._words = []
 
 

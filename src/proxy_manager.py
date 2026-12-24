@@ -42,9 +42,11 @@ def _mask_url(url: str) -> str:
     try:
         parsed = urlparse(url)
         if parsed.username or parsed.password:
-            masked = parsed._replace(
-                netloc=f"****:****@{parsed.hostname}:{parsed.port}"
-            )
+            host = parsed.hostname or ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            port_part = f":{parsed.port}" if parsed.port is not None else ""
+            masked = parsed._replace(netloc=f"****:****@{host}{port_part}")
             return masked.geturl()
         return url
     except Exception:

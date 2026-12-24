@@ -67,14 +67,14 @@ _SECRET_RE = re.compile(
     r"\b(\s*[=:]\s*)[^\s&,;\"']+"
 )
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+")
-_URL_AUTH_RE = re.compile(r"(https?|socks5)://[^:@\s]+:[^@\s]+@")
+_URL_AUTH_RE = re.compile(r"(?i)(https?|socks5h?|rediss?)://[^@\s]*@")
 
 
 def redact(value) -> str:
     """Remove credential-looking substrings before logging or exposing errors."""
     text = str(value or "")
     text = _BEARER_RE.sub(r"\1<redacted>", text)
-    text = _URL_AUTH_RE.sub(r"\1://****:****@", text)
+    text = _URL_AUTH_RE.sub(r"\1://****@", text)
     return _SECRET_RE.sub(r"\1\2<redacted>", text)
 
 

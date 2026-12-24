@@ -583,34 +583,23 @@
         ],
         "summary": "Add a proxy to the pool",
         "operationId": "admin_proxy_set",
-        "security": [
-          {
-            "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "proxy",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
+        "requestBody": {
+          "description": "Alternatively pass `proxy` as a query parameter.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "proxy": {
+                    "type": "string",
+                    "example": "http://user:pass@host:8080"
+                  }
                 },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON).",
-              "title": "Proxy"
-            },
-            "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON)."
-          }
-        ],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -619,35 +608,16 @@
                 "schema": {}
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         },
-        "requestBody": {
-          "required": false,
-          "description": "Alternatively pass `proxy` as a query parameter.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "proxy": {
-                    "type": "string",
-                    "example": "http://user:pass@host:8080"
-                  }
-                }
-              }
-            }
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
           }
-        }
+        ]
       }
     },
     "/v2/proxy/remove": {
@@ -657,34 +627,23 @@
         ],
         "summary": "Remove a proxy from the pool",
         "operationId": "admin_proxy_remove",
-        "security": [
-          {
-            "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "proxy",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
+        "requestBody": {
+          "description": "Alternatively pass `proxy` as a query parameter.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "proxy": {
+                    "type": "string",
+                    "example": "http://user:pass@host:8080"
+                  }
                 },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON).",
-              "title": "Proxy"
-            },
-            "description": "Proxy URL (or send `{\"proxy\": ...}` as JSON)."
-          }
-        ],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -693,35 +652,16 @@
                 "schema": {}
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         },
-        "requestBody": {
-          "required": false,
-          "description": "Alternatively pass `proxy` as a query parameter.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "proxy": {
-                    "type": "string",
-                    "example": "http://user:pass@host:8080"
-                  }
-                }
-              }
-            }
+        "security": [
+          {
+            "AdminBearer": []
+          },
+          {
+            "AdminKeyHeader": []
           }
-        }
+        ]
       }
     },
     "/v2/proxy/list": {
@@ -1336,70 +1276,6 @@
               "title": "Country"
             },
             "description": "Country code: US, GB, IN, BR, JP, DE, FR, CA, AU, MX."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default).",
-              "default": "10",
-              "title": "Limit"
-            },
-            "description": "Integer 1-100 (out-of-range values are clamped, junk falls back to the default)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/suggestion": {
-      "get": {
-        "tags": [
-          "Catalog"
-        ],
-        "summary": "Song title suggestions (MusicBrainz)",
-        "operationId": "catalog_suggestion",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "description": "Search text.",
-              "examples": [
-                "Imagine"
-              ],
-              "title": "Q"
-            },
-            "description": "Search text."
           },
           {
             "name": "limit",

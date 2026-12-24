@@ -13,6 +13,7 @@ per-word timing. Self-contained: uses the shared pooled HTTP client.
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
 
@@ -83,7 +84,7 @@ class LrcRedFetcher(BaseFetcher):
             isrc = cand.get("isrc")
             if not isrc:
                 continue
-            lr = await self.http_get(_LYRICS_URL.replace("{isrc}", isrc), allow_404=True)
+            lr = await self.http_get(_LYRICS_URL.replace("{isrc}", quote(str(isrc), safe="")), allow_404=True)
             if lr.status_code == 404:
                 continue
             try:

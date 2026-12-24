@@ -69,12 +69,18 @@ def _client_key(request: Request) -> str:
     if _is_trusted_proxy(peer):
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            candidate = forwarded.split(",")[0].strip()[:_MAX_KEY_LEN]
-            try:
-                ipaddress.ip_address(candidate)
-                return _normalize_ip_key(candidate)
-            except ValueError:
-                pass
+            hops = [h.strip()[:_MAX_KEY_LEN] for h in forwarded.split(",") if h.strip()]
+            last_valid: str | None = None
+            for candidate in reversed(hops):
+                try:
+                    ipaddress.ip_address(candidate)
+                except ValueError:
+                    continue
+                last_valid = candidate
+                if not _is_trusted_proxy(candidate):
+                    return _normalize_ip_key(candidate)
+            if last_valid is not None:
+                return _normalize_ip_key(last_valid)
     return _normalize_ip_key(peer)
 
 

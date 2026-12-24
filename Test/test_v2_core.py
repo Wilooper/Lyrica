@@ -602,14 +602,17 @@ def test_word_tier_miss_does_not_poison_other_tiers(client, registry):
     assert line.get_json()["tier"] == "line"
 
 
-def test_transient_upgrade_failure_is_not_cached(client, registry):
+def test_transient_upgrade_failure_is_not_cached(client, registry, monkeypatch):
     """A provider error during a tier upgrade must not pin the lower tier."""
+    import src.fetch_controller as fetch_controller
+
     artist, song = "TransientArtist", "TransientSong"
     key = make_lyrics_cache_key(artist, song)
     save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
 
     flaky = _FlakyFetcher(_word_result(artist, song))
     registry["lrcmux"] = flaky
+    monkeypatch.setattr(fetch_controller, "_SOURCE_ORDER", ["lrcmux"])
     url = f"/v2/lyrics?artist={artist}&song={song}&tier=word&allow_lower=false"
 
     first = client.get(url)
@@ -622,14 +625,17 @@ def test_transient_upgrade_failure_is_not_cached(client, registry):
     assert second.get_json()["tier"] == "word"
 
 
-def test_clean_upgrade_miss_is_still_cached(client, registry):
+def test_clean_upgrade_miss_is_still_cached(client, registry, monkeypatch):
     """A definitive 'no word sync' answer should still stop repeated upstream calls."""
+    import src.fetch_controller as fetch_controller
+
     artist, song = "CleanMissArtist", "CleanMissSong"
     key = make_lyrics_cache_key(artist, song)
     save_raw(key, {"status": "success", "data": _line_result(artist, song)}, "line")
 
     lrcmux = _FakeFetcher(None)
     registry["lrcmux"] = lrcmux
+    monkeypatch.setattr(fetch_controller, "_SOURCE_ORDER", ["lrcmux"])
 
     for _ in range(3):
         response = client.get(f"/v2/lyrics?artist={artist}&song={song}&tier=word")

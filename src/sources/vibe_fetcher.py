@@ -52,6 +52,22 @@ class VibeFetcher(BaseFetcher):
         )
         if resp.status_code == 404:
             return []
+        # Parse per <track> block so a missing <artistName> never shifts later tracks.
+        blocks = re.findall(r"<track>(.*?)</track>", resp.text, re.S)
+        out: list[dict] = []
+        if blocks:
+            for block in blocks:
+                ids = _tag_text(block, "trackId")
+                if not ids:
+                    continue
+                titles = _tag_text(block, "trackTitle")
+                artists = _tag_text(block, "artistName")
+                out.append({
+                    "id": ids[0],
+                    "title": titles[0] if titles else "",
+                    "artist": artists[0] if artists else "",
+                })
+            return out
         ids = _tag_text(resp.text, "trackId")
         titles = _tag_text(resp.text, "trackTitle")
         artists = _tag_text(resp.text, "artistName")

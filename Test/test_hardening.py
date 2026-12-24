@@ -42,7 +42,6 @@ def test_invalid_integer_params_do_not_500(client):
         "/trending/?limit=abc",
         "/analytics/top-queries/?limit=nope&days=never",
         "/analytics/trending-by-country/?limit=-5",
-        "/suggestion?q=x&limit=abc",
     ):
         response = client.get(path)
         assert response.status_code != 500, path
@@ -63,13 +62,8 @@ def test_admin_cache_clear_is_post_only(client):
     assert ok.status_code == 200
 
 
-def test_suggestion_upstream_failure_returns_502(client, monkeypatch):
-    import src.api.catalog as catalog
-
-    monkeypatch.setattr(catalog, "_MUSICBRAINZ_URL", "http://127.0.0.1:1/ws/2/recording")
-    response = client.get("/suggestion?q=test")
-    assert response.status_code == 502
-    assert response.get_json()["status"] == "error"
+def test_suggestion_endpoint_removed(client):
+    assert client.get("/suggestion?q=test").status_code == 404
 
 
 def test_clear_cache_clears_auxiliary_caches():

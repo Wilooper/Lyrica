@@ -21,7 +21,7 @@ from .base_fetcher import BaseFetcher, build_result, get_http_client
 
 logger = logging.getLogger("kuwo_fetcher")
 
-_SEARCH_URL = "http://search.kuwo.cn/r.s"
+_SEARCH_URL = "https://search.kuwo.cn/r.s"
 _LYRIC_URL = "https://m.kuwo.cn/newh5/singles/songinfoandlrc"
 _HEADERS = {"Referer": "https://m.kuwo.cn/"}
 _MAX_RESULTS = 10

@@ -62,9 +62,22 @@ def _missing_param_response(request: Request, exc: RequestValidationError):
         return JSONResponse({"err": "missing_artist_or_song"}, status_code=400)
     if path == "/metadata":
         return envelope("Artist and song name are required")
-    if path == "/suggestion":
-        return envelope("Query parameter 'q' is required")
     return None
+
+
+def _scan_recent_cache_keys(cache_dir: str, limit: int = 100) -> list[str]:
+    if not os.path.isdir(cache_dir):
+        return []
+    files: list[tuple[float, str]] = []
+    for fname in os.listdir(cache_dir):
+        if fname.endswith(".json"):
+            p = os.path.join(cache_dir, fname)
+            try:
+                files.append((os.path.getmtime(p), fname[:-5]))
+            except OSError:
+                pass
+    files.sort(reverse=True)
+    return [key for _mt, key in files[:limit]]
 
 
 async def _startup_warmup() -> None:
@@ -72,20 +85,11 @@ async def _startup_warmup() -> None:
     try:
         from src.cache import CACHE_DIR, _MEMORY_CACHE, _load_record_status
         budget_limit = int(_MEMORY_CACHE._max_bytes * 0.25)
-        if os.path.isdir(CACHE_DIR):
-            files = []
-            for fname in os.listdir(CACHE_DIR):
-                if fname.endswith(".json"):
-                    p = os.path.join(CACHE_DIR, fname)
-                    try:
-                        files.append((os.path.getmtime(p), fname[:-5]))
-                    except OSError:
-                        pass
-            files.sort(reverse=True)
-            for _mt, key in files[:100]:
-                if _MEMORY_CACHE.bytes_used() >= budget_limit:
-                    break
-                await asyncio.to_thread(_load_record_status, key)
+        keys = await asyncio.to_thread(_scan_recent_cache_keys, CACHE_DIR, 100)
+        for key in keys:
+            if _MEMORY_CACHE.bytes_used() >= budget_limit:
+                break
+            await asyncio.to_thread(_load_record_status, key)
     except Exception:
         pass
 
@@ -111,6 +115,13 @@ async def _lifespan(app: FastAPI):
     try:
         yield
     finally:
+        warmup_task = getattr(app.state, "_warmup_task", None)
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
+            try:
+                await warmup_task
+            except (asyncio.CancelledError, Exception):
+                pass
         from src.core.provider_index import get_provider_index
         get_provider_index().close()
 
@@ -184,6 +195,13 @@ def create_app() -> FastAPI:
                 "img-src 'self' data: https:; "
                 "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
                 "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "frame-ancestors 'none'"
+            )
+        elif path == "/admin/status":
+            csp = (
+                "default-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; "
                 "frame-ancestors 'none'"
             )
         else:

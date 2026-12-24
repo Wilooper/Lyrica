@@ -43,12 +43,20 @@ from src.lyrics_core import (
     _MAX_TEXT_LEN,
 )
 
-from .deps import _client_key, rate_limit
+from .deps import _client_key, _is_trusted_proxy, rate_limit
 
 router = APIRouter()
 logger = get_logger("api.lyrics")
 
-_MAX_CONCURRENT_LOOKUPS = max(1, int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", "30")))
+def _default_lookup_concurrency() -> int:
+    try:
+        from src.core.profiles import resolve_profile
+        return resolve_profile().lookup_concurrency
+    except Exception:
+        return 30
+
+
+_MAX_CONCURRENT_LOOKUPS = max(1, int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", str(_default_lookup_concurrency()))))
 _LOOKUP_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
 _BG_TASKS: set[asyncio.Task] = set()
 
@@ -319,7 +327,8 @@ async def v2_lyrics(
     try:
         from src.engines import trending_engine
         trust_proxy = os.getenv("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes")
-        country_hdr = (request.headers.get("cf-ipcountry") or "US").strip().upper() if trust_proxy else "US"
+        peer = (request.client.host if request.client else "") or ""
+        country_hdr = (request.headers.get("cf-ipcountry") or "US").strip().upper() if (trust_proxy and _is_trusted_proxy(peer)) else "US"
         country_code = country_hdr if len(country_hdr) == 2 and country_hdr.isalpha() else "US"
         trending_engine.record_user_query(_client_key(request), f"{artist} - {song}", country_code)
     except Exception:
@@ -336,6 +345,8 @@ async def v2_lyrics(
             or abs(int(hit_dur) - int(expected_duration_ms)) <= DURATION_TOLERANCE_MS
         )
         if dur_ok:
+            if not allow_lower_tier and tier_rank(hit_tier) < tier_rank(tier):
+                return JSONResponse({"err": "tier_unavailable", "tier": hit_tier}, status_code=404)
             if is_stale:
                 async def _swr_refresh() -> None:
                     from src.lyrics_core import _bg_refresh_sem

@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Any
 
-from .base_fetcher import BaseFetcher, build_result, get_http_client
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
 
 logger = logging.getLogger("ytmusic_fetcher")
 
@@ -85,7 +85,7 @@ class YTMusicFetcher(BaseFetcher):
     source_name = "ytmusic"
     tiers = ('line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
-    async def _post(self, client, url: str, body: dict):
+    async def _post(self, _client, url: str, body: dict):
         return await self.http_post(url, json=body, headers=_HEADERS, allow_404=True)
 
     async def _search(self, client, artist: str, song: str) -> list[dict]:
@@ -184,17 +184,20 @@ class YTMusicFetcher(BaseFetcher):
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch lyrics for ``artist`` - ``song`` from YouTube Music."""
-        client = get_http_client()
         logger.info("[ytmusic_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(client, artist, song))[:_MAX_CANDIDATES]:
-            browse_id = await self._lyrics_browse_id(client, cand["videoId"])
+        for cand in (await self._search(None, artist, song))[:_MAX_CANDIDATES]:
+            browse_id = await self._lyrics_browse_id(None, cand["videoId"])
             if not browse_id:
                 continue
-            resp = await self._post(client, _BROWSE_URL, {**_CTX, "browseId": browse_id})
+            resp = await self._post(None, _BROWSE_URL, {**_CTX, "browseId": browse_id})
             if resp is None or resp.status_code != 200:
                 continue
-            plain, timed = _extract_lyrics_from_json(resp.json())
+            try:
+                data = resp.json()
+            except Exception as exc:
+                raise ProviderBadResponse(f"YTMusic invalid JSON: {exc}") from exc
+            plain, timed = _extract_lyrics_from_json(data)
             if not plain:
                 continue
             return build_result(

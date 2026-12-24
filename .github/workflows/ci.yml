@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - v2-beta-rollout
+      - "swarm/**"
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint, Type Check, Security & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+          pip install ruff mypy bandit pip-audit
+
+      - name: Compile check
+        run: python -m compileall -q src run.py
+
+      - name: Ruff lint
+        run: ruff check src Test scripts
+
+      - name: Ruff format check
+        run: ruff format --check src Test scripts
+
+      - name: Mypy type check
+        run: mypy src
+
+      - name: Run pytest
+        run: python -m pytest Test/ -q --tb=short
+
+      - name: Verify docs
+        run: python scripts/verify_docs.py
+
+      - name: Bandit security scan
+        run: bandit -q -r src -ll
+
+      - name: Dependency vulnerability audit
+        run: pip-audit -r requirements.txt
+
+      - name: App startup smoke check
+        run: python -c "from src.asgi import create_app; create_app()"
+
+  gitleaks:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

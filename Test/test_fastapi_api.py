@@ -68,7 +68,8 @@ class TestClientKey:
         orig = deps._TRUSTED_PROXIES
         deps._TRUSTED_PROXIES = [ipaddress.ip_network("10.0.0.1/32")]
         try:
-            assert _client_key(self._req({"x-forwarded-for": "1.2.3.4, 5.6.7.8"})) == "1.2.3.4"
+            # Rightmost untrusted hop wins (prevents client-spoofed leftmost X-Forwarded-For)
+            assert _client_key(self._req({"x-forwarded-for": "1.2.3.4, 5.6.7.8"})) == "5.6.7.8"
         finally:
             deps._TRUSTED_PROXIES = orig
 

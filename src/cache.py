@@ -124,7 +124,18 @@ def _scan_redis_keys(client, pattern: str) -> Iterable[str]:
 
 
 _GRACE_TTL = max(0, int(os.getenv("LYRICA_CACHE_GRACE_TTL", str(7 * 86400))))
-_L1_MAX_BYTES = max(1, int(os.getenv("LYRICA_L1_MAX_MB", "96"))) * 1024 * 1024
+def _default_l1_max_bytes() -> int:
+    raw = os.getenv("LYRICA_L1_MAX_MB", "").strip()
+    if raw:
+        return max(1, int(raw)) * 1024 * 1024
+    try:
+        from src.core.profiles import resolve_profile
+        return max(1, int(resolve_profile().l1_max_mb)) * 1024 * 1024
+    except Exception:
+        return 96 * 1024 * 1024
+
+
+_L1_MAX_BYTES = _default_l1_max_bytes()
 
 
 # ── L1: In-Memory Byte-Bounded LRU Cache ─────────────────────────────────────
@@ -1037,7 +1048,8 @@ def cache_stats() -> Dict[str, Any]:
                 keys_count = sum(1 for _ in _scan_redis_keys(redis_cli, f"{_REDIS_KEY_PREFIX}*"))
             redis_info = {"connected": True, "keys": keys_count}
         except Exception as e:
-            redis_info = {"connected": False, "error": str(e)}
+            logger.debug("Redis cache_stats failed: %s", e)
+            redis_info = {"connected": False, "error": "unavailable"}
 
     try:
         from src.core.negative_cache import negative_cache

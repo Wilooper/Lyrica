@@ -10,11 +10,14 @@ services:
         value: "7860"
       - key: LYRICA_PROFILE
         value: low
+      - key: WEB_CONCURRENCY
+        value: "1"
       - key: LYRICA_DATA_DIR
         value: /data
       - key: TRUST_PROXY
         value: "1"
-    disk:
-      name: lyrica-data
-      mountPath: /data
-      sizeGB: 1
+    # Persistent disk requires a paid plan (e.g. plan: starter) on Render:
+    # disk:
+    #   name: lyrica-data
+    #   mountPath: /data
+    #   sizeGB: 1

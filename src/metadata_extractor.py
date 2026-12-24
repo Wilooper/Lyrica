@@ -108,8 +108,8 @@ async def get_wikipedia_summary(artist: str, song: str, client: Optional[httpx.A
                 logger.info(f"Found Wikipedia summary for: {artist} - {song}")
                 return {
                     "description": data.get("extract", ""),
-                    "thumbnail": data.get("thumbnail", {}).get("source", ""),
-                    "url": data.get("content_urls", {}).get("desktop", {}).get("page", ""),
+                    "thumbnail": (data.get("thumbnail") or {}).get("source", ""),
+                    "url": ((data.get("content_urls") or {}).get("desktop") or {}).get("page", ""),
                 }
 
         # Fallback: Try without "(song)"
@@ -122,8 +122,8 @@ async def get_wikipedia_summary(artist: str, song: str, client: Optional[httpx.A
                 logger.info(f"Found Wikipedia fallback summary for: {artist} - {song}")
                 return {
                     "description": data_fb.get("extract", ""),
-                    "thumbnail": data_fb.get("thumbnail", {}).get("source", ""),
-                    "url": data_fb.get("content_urls", {}).get("desktop", {}).get("page", ""),
+                    "thumbnail": (data_fb.get("thumbnail") or {}).get("source", ""),
+                    "url": ((data_fb.get("content_urls") or {}).get("desktop") or {}).get("page", ""),
                 }
 
         return None

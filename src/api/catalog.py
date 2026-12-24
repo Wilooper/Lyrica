@@ -1,13 +1,9 @@
-"""Native catalog/integration routes: trending, analytics, suggestion (plus 410 JioSaavn stubs)."""
+"""Native catalog/integration routes: trending, analytics (plus 410 JioSaavn stubs)."""
 
 from __future__ import annotations
 
-import asyncio
-import inspect
-import os
 from datetime import datetime, timezone
 
-import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -21,8 +17,6 @@ from .deps import rate_limit
 
 router = APIRouter()
 logger = get_logger("api.catalog")
-
-_MUSICBRAINZ_URL = os.getenv("MUSICBRAINZ_API_URL", "https://musicbrainz.org/ws/2/recording/")
 
 
 def _now() -> str:
@@ -199,46 +193,3 @@ async def jiosaavn_play():
         {"status": "error", "error": {"message": _JIOSAAVN_GONE_MSG, "timestamp": _now()}},
         status_code=410,
     )
-
-
-# ── Suggestion (MusicBrainz) ────────────────────────────────────────────────
-
-@router.get("/suggestion", tags=["Catalog"], summary="Song title suggestions (MusicBrainz)", dependencies=[Depends(rate_limit)])
-async def suggestion(
-    request: Request,
-    q: str = Query(..., description="Search text.", examples=["Imagine"]),
-    limit: str | None = Query("10", description=_LIMIT_DOC),
-):
-    query = _sanitize_text(request.query_params.get("q", ""))
-    limit = _int_q(request, "limit", 10, 1, 100)
-    if not query:
-        return JSONResponse({"status": "error", "error": {
-            "message": "Query parameter 'q' is required", "timestamp": _now()}}, status_code=400)
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(7.0, connect=3.0),
-                                    headers={"User-Agent": "Lyrica/2.0 (https://github.com/Wilooper/Lyrica)"}) as client:
-            resp = await client.get(_MUSICBRAINZ_URL, params={"query": query, "fmt": "json", "limit": limit})
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.TimeoutException:
-        return JSONResponse({"status": "error", "error": {
-            "message": "Request timed out while contacting MusicBrainz", "timestamp": _now()}}, status_code=504)
-    except Exception as exc:
-        logger.error("MusicBrainz suggestion error: %s", exc)
-        return JSONResponse({"status": "error", "error": {
-            "message": "Suggestion service is temporarily unavailable", "timestamp": _now()}}, status_code=502)
-
-    results = []
-    for rec in data.get("recordings", []):
-        artist_parts = []
-        for credit in rec.get("artist-credit", []):
-            if isinstance(credit, dict) and "artist" in credit:
-                artist_parts.append(credit["artist"].get("name", ""))
-                artist_parts.append(credit.get("joinphrase", ""))
-            elif isinstance(credit, str):
-                artist_parts.append(credit)
-        results.append({
-            "title": rec.get("title", ""),
-            "artist": "".join(artist_parts).strip() or "Unknown Artist",
-        })
-    return {"status": "success", "query": query, "limit": limit, "total": len(results), "results": results}

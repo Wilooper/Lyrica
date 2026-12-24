@@ -137,14 +137,11 @@ def route_clear_cache(request: Request):
     dependencies=[Depends(rate_limit), *ADMIN_AUTH],
     openapi_extra=PROXY_BODY_DOC,
 )
-async def proxy_set(
-    request: Request,
-    proxy: str | None = Query(None, description="Proxy URL (or send `{\"proxy\": ...}` as JSON)."),
-):
+async def proxy_set(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
     body = await _json_body(request)
-    proxy_url = _sanitize_text(body.get("proxy") or proxy or "", 2048)
+    proxy_url = _sanitize_text(body.get("proxy") or "", 2048)
     if not proxy_url:
         return JSONResponse({"status": "error", "error": {"message": "`proxy` field is required"}}, status_code=400)
     added = get_proxy_manager().add(proxy_url)
@@ -163,15 +160,12 @@ async def proxy_set(
     dependencies=[Depends(rate_limit), *ADMIN_AUTH],
     openapi_extra=PROXY_BODY_DOC,
 )
-@router.post("/v2/proxy/remove", include_in_schema=False, dependencies=[Depends(rate_limit)])
-async def proxy_remove(
-    request: Request,
-    proxy: str | None = Query(None, description="Proxy URL (or send `{\"proxy\": ...}` as JSON)."),
-):
+@router.post("/v2/proxy/remove", include_in_schema=False, dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+async def proxy_remove(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
     body = await _json_body(request)
-    proxy_url = _sanitize_text(body.get("proxy") or proxy or "", 2048)
+    proxy_url = _sanitize_text(body.get("proxy") or "", 2048)
     if not proxy_url:
         return JSONResponse({"status": "error", "error": {"message": "`proxy` field is required"}}, status_code=400)
     removed = get_proxy_manager().remove(proxy_url)

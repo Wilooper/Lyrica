@@ -82,7 +82,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
         "hold_404_seconds = 3600\n"
     )
     cfg_path.write_text(cfg_text, encoding="utf-8")
-    print(f"Wrote .env (mode 600) and .lyrica.config (ADMIN_KEY={admin_key})")
+    print("Wrote .env (mode 600) and .lyrica.config (ADMIN_KEY stored in .env)")
     return 0
 
 
@@ -200,8 +200,23 @@ def _cmd_import(args: argparse.Namespace) -> int:
     if "manifest.json" not in members:
         print("Invalid archive: missing manifest.json", file=sys.stderr)
         return 1
-    manifest = json.loads(members["manifest.json"].decode("utf-8"))
-    for rel, expected in (manifest.get("checksums") or {}).items():
+    try:
+        manifest = json.loads(members["manifest.json"].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        print("Invalid archive: unreadable manifest.json", file=sys.stderr)
+        return 1
+    if not isinstance(manifest, dict):
+        print("Invalid archive: manifest.json must be a JSON object", file=sys.stderr)
+        return 1
+    checksums = manifest.get("checksums")
+    if not isinstance(checksums, dict):
+        print("Invalid archive: manifest.json checksums must be a JSON object", file=sys.stderr)
+        return 1
+    expected_files = set(members) - {"manifest.json"}
+    if set(checksums) != expected_files:
+        print("Invalid archive: manifest checksums do not match archive members", file=sys.stderr)
+        return 1
+    for rel, expected in checksums.items():
         if rel not in members or _sha256_bytes(members[rel]) != expected:
             print(f"Checksum mismatch for {rel}", file=sys.stderr)
             return 1

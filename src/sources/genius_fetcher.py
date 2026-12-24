@@ -319,6 +319,7 @@ class GeniusFetcher(BaseFetcher):
 
         client = get_http_client()
         hits = []
+        headers_api: dict[str, str] = {}
 
         try:
             # ── Step 1: Official API if token is configured ───────────────
@@ -364,7 +365,7 @@ class GeniusFetcher(BaseFetcher):
             lyrics = await self._scrape_lyrics_page(client, page_url, artist, song)
 
             # ── Step 3: If scraping failed, try the /songs/{id} endpoint for plain text ──
-            if not lyrics and song_id:
+            if not lyrics and song_id and headers_api:
                 lyrics = await self._try_songs_endpoint(client, song_id, headers_api)
 
             if not lyrics:

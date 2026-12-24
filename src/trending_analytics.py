@@ -273,7 +273,7 @@ class TrendingAnalyticsEngine:
             if days:
                 cutoff_date = datetime.now() - timedelta(days=days)
                 queries_to_analyze = self._filter_queries_by_date(
-                    queries_to_analyze, cutoff_date
+                    queries_to_analyze, cutoff_date, country=country
                 )
 
             # Sort by frequency and return top N
@@ -587,15 +587,18 @@ class TrendingAnalyticsEngine:
             logger.error(f"Raw data type: {type(raw_data)}")
             return []
     
-    def _filter_queries_by_date(self, queries: Dict, cutoff_date: datetime) -> Dict:
-        """Filter queries to only include those after cutoff date"""
+    def _filter_queries_by_date(self, queries: Dict, cutoff_date: datetime, country: Optional[str] = None) -> Dict:
+        """Filter queries to only include those after cutoff date (and country if given)."""
         filtered = {}
-        
+        country_upper = country.upper() if country else None
+
         for query_obj in self.user_queries:
             if query_obj.timestamp >= cutoff_date:
+                if country_upper and query_obj.country != country_upper:
+                    continue
                 normalized = query_obj.query_normalized
                 filtered[normalized] = filtered.get(normalized, 0) + 1
-        
+
         logger.info(f"Filtered queries from {len(self.user_queries)} to {len(filtered)} after cutoff date")
         return filtered
 

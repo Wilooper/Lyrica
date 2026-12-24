@@ -122,12 +122,6 @@ def build_home_payload(version: str = __version__) -> dict:
                 "method": "GET",
                 "description": "Get cache statistics",
             },
-            "suggestion": {
-                "url": "/suggestion",
-                "method": "GET",
-                "description": "Search for songs by name and return matching titles with their artist",
-                "examples": ["/suggestion?q=Imagine", "/suggestion?q=Imagine&limit=5"],
-            },
             "music_app": {
                 "url": "/app",
                 "method": "GET",

@@ -13,6 +13,8 @@ services:
       PORT: "7860"
     volumes:
       - lyrica-data:/data
+    security_opt:
+      - no-new-privileges:true
     read_only: true
     tmpfs:
       - /tmp:size=64M

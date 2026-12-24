@@ -62,6 +62,8 @@ lyricsplus/
 
 # ── Cache (rebuilt at runtime) ────────
 cache_data/
+data/
+logs/
 
 # ── Cookies / Auth (NEVER include) ────
 cookies.txt

@@ -237,6 +237,8 @@ async def _try_fetcher(
 						syllabus=syllabus,
 					)
 					result = await by_id if inspect.isawaitable(by_id) else by_id
+				except (ProviderRateLimited, ProviderAuthError):
+					raise
 				except ProviderError:
 					result = None
 				if result is None and identity_hash:
@@ -456,9 +458,9 @@ def _build_sync_phases(
 	for kind in _tier_chain(requested):
 		spec = _phase_spec(kind)
 		if kind == "syllable":
-			srcs = [s for s in _SYLLABLE_CAPABLE if s in ALL_FETCHERS]
+			srcs = [s for s in _SYLLABLE_CAPABLE if s in source_names]
 		elif kind == "word":
-			srcs = [s for s in _WORD_CAPABLE if s in ALL_FETCHERS]
+			srcs = [s for s in _WORD_CAPABLE if s in source_names]
 		elif kind == "plain":
 			# Plain-only providers first, then everyone else.
 			srcs = [s for s in source_names if s in _PLAIN_ONLY]
@@ -645,7 +647,7 @@ async def fetch_lyrics_controller(
 	identity_hash = make_lyrics_cache_key(artist, song)
 	idx = get_provider_index()
 	idx_rows = await idx.lookup_async(identity_hash)
-	index_priors = idx.get_priors()
+	index_priors = await asyncio.to_thread(idx.get_priors)
 	q_scripts = detect_scripts(f"{artist} {song}")
 	script_mults = {
 		name: script_multiplier(getattr(ALL_FETCHERS.get(name), "scripts", ()), q_scripts)

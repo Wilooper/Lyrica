@@ -33,7 +33,13 @@ cookies.txt
 cache/
 cache_data/
 data/
+logs/
+*.log
+*.sqlite*
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.system_generated/
 
 # ── Debug / generated reports ─────────────────────────────────────────────────
 lyrica_debug_report.html

@@ -54,6 +54,8 @@ class BetterLyricsFetcher(BaseFetcher):
         plain, timed = (None, None)
         if "<tt" in raw:
             plain, timed = parse_ttml(raw)
+            if not plain:
+                return None
         lyrics_text = plain or raw
         if not lyrics_text:
             return None

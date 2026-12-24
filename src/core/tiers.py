@@ -53,17 +53,19 @@ def detect_tier(result: dict | None) -> str:
     timed = data.get("timed_lyrics") or data.get("timedLyrics")
     if not isinstance(timed, list) or not timed:
         return TIER_PLAIN
+    has_words = False
     for line in timed:
         if not isinstance(line, dict):
             continue
         words = line.get("words")
-        if not isinstance(words, list):
+        if not isinstance(words, list) or not words:
             continue
         for word in words:
-            if isinstance(word, dict) and word.get("syllables"):
-                return TIER_SYLLABLE
-        return TIER_WORD
-    return TIER_LINE
+            if isinstance(word, dict):
+                has_words = True
+                if word.get("syllables"):
+                    return TIER_SYLLABLE
+    return TIER_WORD if has_words else TIER_LINE
 
 
 def _start(value) -> int:

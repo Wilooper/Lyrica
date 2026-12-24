@@ -118,7 +118,7 @@ def split_artists(artist_str: str) -> list:
     if not artist_str:
         return []
     bounded = artist_str[:_MAX_STR_LEN]
-    s = re.sub(r'\s*(?:feat\.|ft\.|featuring|with|&|and)\s*', ', ', bounded, flags=re.I)
+    s = re.sub(r'\s+(?:feat\.?|ft\.?|featuring|with|and)\s+|\s*&\s*', ', ', bounded, flags=re.I)
     seen, result = set(), []
     for part in re.split(r'[,;/]+', s):
         n = normalize_string(part)

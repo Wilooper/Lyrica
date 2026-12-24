@@ -39,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
 
 logger = logging.getLogger("kugou_fetcher")
 
@@ -58,11 +58,14 @@ def _xor_decrypt(data: bytes, key: bytes) -> bytes:
 
 
 def _decrypt_krc(content_b64: str) -> str:
-    raw = base64.b64decode(content_b64.strip())
-    if raw[:4] == _KRC_HEADER:
-        raw = raw[4:]
-    raw = _xor_decrypt(raw, _KRC_XOR_KEY)
-    return zlib.decompress(raw).decode("utf-8", errors="replace")
+    try:
+        raw = base64.b64decode(content_b64.strip())
+        if raw[:4] == _KRC_HEADER:
+            raw = raw[4:]
+        raw = _xor_decrypt(raw, _KRC_XOR_KEY)
+        return zlib.decompress(raw).decode("utf-8", errors="replace")
+    except Exception as exc:
+        raise ProviderBadResponse(f"Kugou invalid KRC payload: {exc}") from exc
 
 
 def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
@@ -75,7 +78,6 @@ def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
 
     timed_lines: list[dict[str, Any]] = []
     plain_lines: list[str] = []
-    seen_texts: set[str] = set()
 
     _LRC_TAG_RE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
     _KRC_WORD_RE = re.compile(r"<(\d+),(\d+),0>(.*?)(?=<|$)")
@@ -108,9 +110,8 @@ def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
                 plain_parts.append(word_text)
 
         plain_text_line = "".join(plain_parts)
-        if not plain_text_line.strip() or plain_text_line in seen_texts:
+        if not plain_text_line.strip():
             continue
-        seen_texts.add(plain_text_line)
 
         plain_lines.append(plain_text_line)
         timed_lines.append({
@@ -164,7 +165,7 @@ class KugouFetcher(BaseFetcher):
         return None
 
     async def _search(self, artist: str, song: str) -> list[dict[str, str]]:
-        query = song
+        query = f"{song} {artist}".strip()
         params = {
             "version": "9108",
             "highlight": "1",
@@ -288,43 +289,46 @@ class KugouFetcher(BaseFetcher):
         if resp.status_code == 404:
             return None
 
-            content_b64 = resp.text.strip()
-            if not content_b64:
-                return None
+        content_b64 = resp.text.strip()
+        if not content_b64:
+            return None
 
-            krc_text = _decrypt_krc(content_b64)
-            plain_text, timed_lines = _parse_krc(krc_text)
-            if not plain_text:
-                return None
+        krc_text = _decrypt_krc(content_b64)
+        plain_text, timed_lines = _parse_krc(krc_text)
+        if not plain_text:
+            return None
 
-            return build_result(
-                source="kugou",
-                artist=artist,
-                title=song,
-                lyrics=plain_text,
-                has_timestamps=bool(timed_lines),
-                timed_lyrics=[
-                    {
-                        "text": t["text"],
-                        "start_time": t["start_time"],
-                        "end_time": t["end_time"],
-                        "id": t["id"],
-                        "words": t.get("words"),
-                    }
-                    for t in (timed_lines or [])
-                ] if timed_lines else None,
-                song_id=cand.get("songId"),
-                album=cand.get("album"),
-                duration_ms=cand.get("duration_ms"),
-                strategy="candidate_network",
-            )
+        return build_result(
+            source="kugou",
+            artist=artist,
+            title=song,
+            lyrics=plain_text,
+            has_timestamps=bool(timed_lines),
+            timed_lyrics=[
+                {
+                    "text": t["text"],
+                    "start_time": t["start_time"],
+                    "end_time": t["end_time"],
+                    "id": t["id"],
+                    "words": t.get("words"),
+                }
+                for t in (timed_lines or [])
+            ] if timed_lines else None,
+            song_id=cand.get("songId"),
+            album=cand.get("album"),
+            duration_ms=cand.get("duration_ms"),
+            strategy="candidate_network",
+        )
 
 
 def _ms_from_optional(value: Any) -> int | None:
     if value is None:
         return None
     try:
-        return int(value)
+        n = float(value)
+        if n <= 0:
+            return None
+        return int(n) if n >= 10_000 else int(n * 1000)
     except (TypeError, ValueError):
         return None
 
@@ -337,4 +341,7 @@ def _parse_json_response(resp: httpx.Response) -> Any:
         text = text[len(start_marker):]
     if text.endswith(end_marker):
         text = text[: -len(end_marker)]
-    return json.loads(text.strip())
+    try:
+        return json.loads(text.strip())
+    except Exception as exc:
+        raise ProviderBadResponse(f"Kugou invalid JSON: {exc}") from exc

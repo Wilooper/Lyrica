@@ -339,7 +339,7 @@ class LRCLIBFetcher(BaseFetcher):
             raise
         except Exception as e:
             logger.error("LRCLIB error: %s", e)
-            return None
+            raise ProviderError(f"LRCLIB error: {e}") from e
 
     async def fetch_by_id(
         self,
@@ -358,8 +358,8 @@ class LRCLIBFetcher(BaseFetcher):
             return None
         try:
             data = resp.json()
-        except Exception:
-            return None
+        except Exception as exc:
+            raise ProviderBadResponse(f"LRCLIB fetch_by_id invalid JSON: {exc}") from exc
         if not isinstance(data, dict):
             return None
         duration_ms = int(float(data["duration"]) * 1000) if isinstance(data.get("duration"), (int, float)) else None

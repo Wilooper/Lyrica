@@ -428,7 +428,7 @@ async def _get_raw_lyrics_async(
                 save_key = make_lyrics_duration_key(artist, song, expected_duration_ms)
 
             existing_pair = await load_raw_record_async(save_key)
-            existing = existing_pair[0] if existing_pair else None
+            existing = existing_pair[0] if (existing_pair and not existing_pair[1]) else None
             if existing and tier_rank(existing.get("tier")) >= tier_rank(detected):
                 if not pass_param or _source_matches(existing, sequence, pass_param):
                     result, detected = existing["result"], existing.get("tier") or "plain"

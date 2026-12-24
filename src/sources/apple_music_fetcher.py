@@ -50,9 +50,14 @@ from src.logger import get_logger
 from src.proxy_manager import get_proxy_manager
 from .base_fetcher import (
     BaseFetcher,
+    ProviderAuthError,
+    ProviderBadResponse,
     ProviderConnectError,
     ProviderError,
+    ProviderHTTPError,
+    ProviderRateLimited,
     ProviderTimeout,
+    _parse_retry_after,
     build_result,
 )
 
@@ -133,31 +138,28 @@ async def _am_request(
     while True:
         try:
             response = await client.request("GET", url, headers=headers, params=params)
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             if attempt >= max_retries:
                 logger.error(f"Apple Music: request timeout for {url}")
-                return None
+                raise ProviderTimeout(f"Apple Music request timeout: {exc}") from exc
             attempt += 1
             await asyncio.sleep(_backoff_delay(attempt))
             continue
         except httpx.HTTPError as exc:
             if attempt >= max_retries:
                 logger.error(f"Apple Music: transport error for {url}: {exc}")
-                return None
+                raise ProviderConnectError(f"Apple Music transport error: {exc}") from exc
             attempt += 1
             await asyncio.sleep(_backoff_delay(attempt))
             continue
 
         if response.status_code == 429:
             retry_after = response.headers.get("Retry-After")
-            delay = (
-                float(retry_after)
-                if retry_after and retry_after.replace(".", "", 1).isdigit()
-                else _backoff_delay(attempt)
-            )
+            ra = _parse_retry_after(retry_after)
+            delay = min(30.0, ra) if ra is not None else _backoff_delay(attempt)
             if attempt >= max_retries:
                 logger.warning(f"Apple Music: rate limited (429) after {attempt + 1} attempts")
-                return None
+                raise ProviderRateLimited(retry_after=ra)
             attempt += 1
             await asyncio.sleep(delay)
             continue
@@ -168,7 +170,7 @@ async def _am_request(
                     f"Apple Music: HTTP {response.status_code} for {url} "
                     f"after {attempt + 1} attempts"
                 )
-                return None
+                raise ProviderHTTPError(response.status_code)
             attempt += 1
             await asyncio.sleep(_backoff_delay(attempt))
             continue
@@ -177,15 +179,19 @@ async def _am_request(
             logger.info(f"Apple Music: no lyrics found (404)")
             return None
 
+        if response.status_code in (401, 403):
+            logger.warning(f"Apple Music: auth error HTTP {response.status_code} for {url}")
+            raise ProviderAuthError(response.status_code)
+
         if response.status_code != 200:
             logger.warning(f"Apple Music: HTTP {response.status_code} for {url}")
-            return None
+            raise ProviderHTTPError(response.status_code)
 
         try:
             return response.json()
         except (ValueError, json.JSONDecodeError) as exc:
             logger.error(f"Apple Music: invalid JSON response: {exc}")
-            return None
+            raise ProviderBadResponse(f"Apple Music invalid JSON: {exc}") from exc
 
 
 async def _am_search_songs(
@@ -491,7 +497,14 @@ class _TTMLConverter:
             return "", [], "line"
 
         try:
-            root = etree.fromstring(ttml_text.encode("utf-8"))
+            parser = etree.XMLParser(
+                resolve_entities=False,
+                no_network=True,
+                dtd_validation=False,
+                load_dtd=False,
+                huge_tree=False,
+            )
+            root = etree.fromstring(ttml_text.encode("utf-8"), parser=parser)
         except (etree.XMLSyntaxError, ValueError) as exc:
             logger.warning(f"Apple Music: invalid TTML: {exc}")
             return "", [], "line"

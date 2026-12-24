@@ -3,9 +3,17 @@ import os
 
 import uvicorn
 
-from src.asgi import app  # noqa: F401  exported for Vercel / `uvicorn run:app`
-
 # ASGI entrypoint. Run:  python run.py   (or: uvicorn src.asgi:app)
+
+
+def __getattr__(name: str):
+    """Lazily export ``app`` for Vercel / ``uvicorn run:app`` without importing
+    ``src.asgi`` in the parent arbiter process when ``workers > 1``."""
+    if name == "app":
+        from src.asgi import app as asgi_app
+
+        return asgi_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _has_mod(name: str) -> bool:
@@ -29,7 +37,9 @@ if __name__ == "__main__":
         "http": "httptools" if _has_mod("httptools") else "h11",
     }
     if not debug:
-        workers = int(os.getenv("WEB_CONCURRENCY", str(min(2, os.cpu_count() or 1))))
+        from src.core.profiles import resolve_profile
+
+        workers = resolve_profile().workers
         if workers > 1:
             kwargs["workers"] = workers
 

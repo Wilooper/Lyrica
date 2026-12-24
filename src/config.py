@@ -37,7 +37,7 @@ def _load_or_create_admin_key() -> str:
         finally:
             os.close(fd)
         if not os.getenv("PYTEST_CURRENT_TEST"):
-            print(f"[Lyrica] Generated ADMIN_KEY (saved to {key_file}): {generated}")
+            print(f"[Lyrica] Generated ADMIN_KEY (saved to {key_file})")
         return generated
     except FileExistsError:
         try:
@@ -49,7 +49,7 @@ def _load_or_create_admin_key() -> str:
             pass
     except OSError:
         if not os.getenv("PYTEST_CURRENT_TEST"):
-            print(f"[Lyrica] Generated ephemeral ADMIN_KEY: {generated}")
+            print("[Lyrica] Generated ephemeral ADMIN_KEY (set ADMIN_KEY env var for persistence)")
     return generated
 
 

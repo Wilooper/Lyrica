@@ -94,10 +94,13 @@ def make_translation_cache_key(
     has_timestamps: bool,
 ) -> str:
     """Generate a collision-safe, filesystem-safe cache key for translations."""
+    from src.core.normalizer import normalize_identity
+
+    artist_norm, song_norm = normalize_identity(artist, song)
     payload = {
         "v": _CACHE_VERSION,
-        "artist": (artist or "").strip().lower(),
-        "song": (song or "").strip().lower(),
+        "artist": artist_norm,
+        "song": song_norm,
         "source": (source or "").strip().lower(),
         "language": (language or "en").strip().lower(),
         "translate": bool(translate),

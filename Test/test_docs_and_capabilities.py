@@ -50,7 +50,6 @@ def test_lyrics_endpoint_has_fillable_required_fields(spec):
 def test_every_documented_get_with_input_declares_it(spec):
     expected_required = {
         "/metadata": {"artist", "song"},
-        "/suggestion": {"q"},
     }
     for path, names in expected_required.items():
         required = {p["name"] for p in spec["paths"][path]["get"]["parameters"] if p.get("required")}
@@ -97,7 +96,7 @@ def test_metadata_missing_params_is_400_not_422(client, path):
 
 
 def test_other_required_params_keep_400_envelopes(client):
-    assert client.get("/suggestion").json()["error"]["message"] == "Query parameter 'q' is required"
+    assert client.get("/suggestion").status_code == 404
     assert client.get("/api/jiosaavn/search").status_code == 410
     assert client.get("/api/jiosaavn/play").status_code == 410
 

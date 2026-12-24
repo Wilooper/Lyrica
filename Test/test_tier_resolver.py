@@ -40,6 +40,11 @@ def test_line_request_phases():
 
 
 def test_plain_request_prefers_plain_only_first():
+    import pytest
+    from src.sources import ALL_FETCHERS
+
+    if "melon" not in ALL_FETCHERS:
+        pytest.skip("melon unavailable (optional dep 'selectolax' not installed)")
     names = ["lrclib", "genius", "melon", "vibe"]
     phases = fc._build_sync_phases(names, word_level=False, syllabus=False, timestamps=False)
     plain = next(p for p in phases if p["tier"] == "plain")

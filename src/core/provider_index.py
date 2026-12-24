@@ -258,11 +258,34 @@ class ProviderRoutingIndex:
             return
         self.flush()
         if self._mode == "sqlite":
+            conn = None
             try:
                 conn = sqlite3.connect(self._db_path, timeout=3.0)
                 with conn:
                     conn.execute("DELETE FROM song_provider")
-                conn.close()
+            except Exception:
+                pass
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            return
+
+        if self._mode == "redis":
+            try:
+                from src.cache import _scan_redis_keys, get_redis_client
+                rcli = get_redis_client()
+                if rcli is not None:
+                    batch = []
+                    for redis_key in _scan_redis_keys(rcli, f"{_REDIS_IDX_PREFIX}*"):
+                        batch.append(redis_key)
+                        if len(batch) >= 500:
+                            rcli.delete(*batch)
+                            batch.clear()
+                    if batch:
+                        rcli.delete(*batch)
             except Exception:
                 pass
 
@@ -277,6 +300,7 @@ class ProviderRoutingIndex:
             return {}
         now_int = int(time.time())
         if self._mode == "sqlite":
+            conn = None
             try:
                 conn = sqlite3.connect(self._db_path, timeout=2.0)
                 conn.execute("PRAGMA busy_timeout=2000;")
@@ -289,7 +313,6 @@ class ProviderRoutingIndex:
                     """,
                     (identity_hash, now_int),
                 ).fetchall()
-                conn.close()
                 out: dict[str, dict[str, Any]] = {}
                 for r in rows:
                     out[r[0]] = {
@@ -308,6 +331,12 @@ class ProviderRoutingIndex:
             except Exception as exc:
                 logger.debug("Provider index SQLite lookup failed: %s", exc)
                 return {}
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
 
         # Redis fallback
         try:
@@ -420,17 +449,24 @@ class ProviderRoutingIndex:
         if self._mode != "sqlite":
             return
         self.flush()
+        conn = None
         try:
             conn = sqlite3.connect(self._db_path, timeout=3.0)
             self._sweep_locked(conn, int(time.time()))
-            conn.close()
         except Exception as exc:
             logger.debug("Provider index manual sweep failed: %s", exc)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def get_stats(self) -> dict[str, Any]:
         self._ensure_started()
         if not self._enabled or self._mode != "sqlite":
             return {"enabled": self._enabled, "mode": self._mode, "total_rows": 0, "providers": {}}
+        conn = None
         try:
             conn = sqlite3.connect(self._db_path, timeout=2.0)
             total = int(conn.execute("SELECT COUNT(*) FROM song_provider").fetchone()[0])
@@ -439,16 +475,17 @@ class ProviderRoutingIndex:
                 SELECT provider,
                        SUM(CASE WHEN has_song = 1 THEN 1 ELSE 0 END) AS positives,
                        SUM(CASE WHEN has_song = 0 THEN 1 ELSE 0 END) AS negatives,
-                       AVG(CASE WHEN has_song = 1 THEN avg_latency_ms END) AS avg_lat,
+                       SUM(CASE WHEN has_song = 1 AND avg_latency_ms IS NOT NULL THEN avg_latency_ms ELSE 0 END) AS sum_lat,
+                       SUM(CASE WHEN has_song = 1 AND avg_latency_ms IS NOT NULL THEN 1 ELSE 0 END) AS lat_cnt,
                        best_tier
                 FROM song_provider
                 GROUP BY provider, best_tier
                 """
             ).fetchall()
-            conn.close()
 
             provs: dict[str, dict[str, Any]] = {}
-            for prov, pos, neg, avg_lat, tier in rows:
+            lat_acc: dict[str, list[float]] = {}
+            for prov, pos, neg, sum_lat, lat_cnt, tier in rows:
                 entry = provs.setdefault(
                     prov,
                     {"positives": 0, "negatives": 0, "hit_rate": 0.0, "avg_latency_ms": None, "by_tier": {}},
@@ -457,19 +494,30 @@ class ProviderRoutingIndex:
                 n_cnt = int(neg or 0)
                 entry["positives"] += p_cnt
                 entry["negatives"] += n_cnt
-                if avg_lat is not None:
-                    entry["avg_latency_ms"] = round(float(avg_lat), 2)
+                if lat_cnt:
+                    acc = lat_acc.setdefault(prov, [0.0, 0.0])
+                    acc[0] += float(sum_lat or 0.0)
+                    acc[1] += float(lat_cnt)
                 if tier:
                     entry["by_tier"][tier] = entry["by_tier"].get(tier, 0) + p_cnt
 
-            for entry in provs.values():
+            for prov, entry in provs.items():
                 tot = entry["positives"] + entry["negatives"]
                 entry["hit_rate"] = round(entry["positives"] / tot, 4) if tot > 0 else 0.0
+                acc = lat_acc.get(prov)
+                if acc and acc[1] > 0:
+                    entry["avg_latency_ms"] = round(acc[0] / acc[1], 2)
 
             return {"enabled": True, "mode": "sqlite", "total_rows": total, "providers": provs}
         except Exception as exc:
             logger.debug("Provider index stats failed: %s", exc)
             return {"enabled": self._enabled, "mode": self._mode, "total_rows": 0, "providers": {}}
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def get_priors(self) -> dict[str, float]:
         """Return cached per-provider base-weight priors clamped to [0.5, 1.5]."""

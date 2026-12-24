@@ -111,7 +111,7 @@ def resolve_profile(explicit: Optional[str] = None) -> ResolvedProfile:
     else:
         mem_mb = _detect_cgroup_memory_mb()
         if mem_mb is not None:
-            if mem_mb < 512:
+            if mem_mb <= 512:
                 name = "low"
             elif mem_mb < 2048:
                 name = "balanced"

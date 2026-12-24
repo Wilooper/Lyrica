@@ -10,13 +10,24 @@ requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
 testpaths = ["Test"]
-asyncio_mode = "auto"
+# asyncio_mode omitted intentionally: tests do not use pytest-asyncio markers,
+# avoiding PytestConfigWarning when pytest-asyncio is not installed locally.
 
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-exclude = ["cache_data", ".pytest_cache"]
+exclude = ["cache_data", ".pytest_cache", "data"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
 ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_return_any = false
+warn_unused_ignores = false
+no_implicit_optional = false
+disable_error_code = ["import-untyped"]
+exclude = ["^cache_data/", "^data/", "^Test/"]

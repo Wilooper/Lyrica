@@ -31,9 +31,14 @@ def get_http_client(proxy: str | None = None) -> httpx.AsyncClient:
             _CLIENTS[loop] = per_loop
         client = per_loop.get(proxy_key)
         if client is None or client.is_closed:
+            try:
+                from src.core.profiles import resolve_profile
+                keepalive = resolve_profile().httpx_keepalive
+            except Exception:
+                keepalive = 25
             kwargs: dict = {
                 "timeout": httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=3.0),
-                "limits": httpx.Limits(max_connections=200, max_keepalive_connections=50, keepalive_expiry=30.0),
+                "limits": httpx.Limits(max_connections=200, max_keepalive_connections=keepalive, keepalive_expiry=30.0),
                 "headers": {
                     "User-Agent": (
                         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "

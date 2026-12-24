@@ -46,7 +46,8 @@ class _SingleFlight:
             return
 
         if not event.wait(timeout):
-            self._timeouts += 1
+            with self._lock:
+                self._timeouts += 1
             logger.warning("Singleflight wait timed out for key %s", key[:12])
         yield False
 
@@ -86,12 +87,14 @@ class _SingleFlight:
             try:
                 await asyncio.wait_for(asyncio.shield(fut), timeout=timeout)
             except asyncio.TimeoutError:
-                self._timeouts += 1
+                with self._lock:
+                    self._timeouts += 1
                 logger.warning("Async singleflight wait timed out for key %s", key[:12])
         else:
             ok = await asyncio.to_thread(ev.wait, timeout)
             if not ok:
-                self._timeouts += 1
+                with self._lock:
+                    self._timeouts += 1
                 logger.warning("Async singleflight cross-loop wait timed out for key %s", key[:12])
         yield False
 

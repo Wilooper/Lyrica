@@ -114,7 +114,7 @@ def _lrc_score(result: dict) -> tuple[float | None, str]:
         raw = line.get("start_time", line.get("start", line.get("time")))
         try:
             starts.append(int(float(raw)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0.0, "non-numeric timestamp"
 
     if not starts:

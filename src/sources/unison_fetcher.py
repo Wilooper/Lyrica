@@ -9,6 +9,7 @@ Keyless, community-sourced TTML lyrics with word-level timing via httpx.
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
 
 from src.core.ttml import parse_ttml
 from src.core.verifier import DURATION_TOLERANCE_MS
@@ -70,7 +71,7 @@ class UnisonFetcher(BaseFetcher):
             tid = cand.get("id")
             if tid is None:
                 continue
-            lr = await self.http_get(_LYRICS_URL.replace("{id}", str(tid)), headers=_HEADERS, allow_404=True)
+            lr = await self.http_get(_LYRICS_URL.replace("{id}", quote(str(tid), safe="")), headers=_HEADERS, allow_404=True)
             if lr.status_code == 404:
                 continue
             try:
@@ -116,7 +117,7 @@ class UnisonFetcher(BaseFetcher):
     ) -> dict | None:
         if not track_id:
             return None
-        lr = await self.http_get(_LYRICS_URL.replace("{id}", str(track_id)), headers=_HEADERS, allow_404=True)
+        lr = await self.http_get(_LYRICS_URL.replace("{id}", quote(str(track_id), safe="")), headers=_HEADERS, allow_404=True)
         if lr.status_code == 404:
             return None
         try:
