@@ -164,7 +164,7 @@ class KugouFetcher(BaseFetcher):
 
         return None
 
-    async def _search(self, artist: str, song: str) -> list[dict[str, str]]:
+    async def _search(self, artist: str, song: str) -> list[dict[str, Any]]:
         query = f"{song} {artist}".strip()
         params = {
             "version": "9108",
@@ -192,7 +192,7 @@ class KugouFetcher(BaseFetcher):
         if not info_list:
             return []
 
-        candidates: list[dict[str, str]] = []
+        candidates: list[dict[str, Any]] = []
         for item in info_list:
             file_hash = item.get("hash") or item.get("filehash")
             title = item.get("filename") or item.get("songname") or ""
@@ -213,7 +213,7 @@ class KugouFetcher(BaseFetcher):
             })
 
         seen: set[str] = set()
-        unique: list[dict[str, object]] = []
+        unique: list[dict[str, Any]] = []
         for c in candidates:
             if c["songId"] not in seen:
                 seen.add(c["songId"])
@@ -221,7 +221,7 @@ class KugouFetcher(BaseFetcher):
         return unique[:3]
 
     async def _try_candidate(
-        self, cand: dict[str, str], artist: str, song: str
+        self, cand: dict[str, Any], artist: str, song: str
     ) -> dict | None:
         song_hash = cand.get("songId")
         if not song_hash:

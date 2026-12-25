@@ -57,7 +57,7 @@ async def bench_case(client: httpx.AsyncClient, url: str, total: int, concurrenc
     }
 
 
-async def main() -> None:
+async def main() -> dict:
     os.environ["LYRICA_RATELIMIT_ENABLED"] = "false"
     tmp_dir = tempfile.mkdtemp(prefix="lyrica_p0_")
 

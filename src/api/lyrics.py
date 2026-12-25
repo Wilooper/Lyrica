@@ -260,7 +260,7 @@ async def v2_lyrics(
         return JSONResponse({"err": "missing_artist_or_song"}, status_code=400)
 
     # Precedence: explicit tier > legacy v1 flags > .lyrica.config > "line".
-    tier_raw = tier
+    tier_raw: str | None = tier
     if tier_raw is None and any(flag is not None for flag in (timestamps, word, syllabus)):
         legacy_word, legacy_syllabus = _as_bool(word), _as_bool(syllabus)
         legacy_ts = _as_bool(timestamps) if timestamps is not None else (legacy_word or legacy_syllabus)

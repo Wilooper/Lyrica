@@ -912,7 +912,8 @@ async def load_view_async(key: str) -> Optional[tuple[bytes, str, Optional[str],
     else:
         body_bytes = bytes(body)
     etag = rec.get("etag") or _compute_etag(body_bytes)
-    res_obj = rec.get("result") if isinstance(rec.get("result"), dict) else {}
+    raw_res = rec.get("result")
+    res_obj: dict[str, Any] = raw_res if isinstance(raw_res, dict) else {}
     tier = rec.get("tier") or res_obj.get("tier")
     dur = rec.get("dur") if rec.get("dur") is not None else res_obj.get("dur")
     _MEMORY_CACHE.set_view(key, body_bytes, etag, tier, dur, ttl=_L1_TTL)
@@ -1036,7 +1037,7 @@ def cache_stats() -> Dict[str, Any]:
     except OSError:
         disk_files = []
 
-    redis_info = {"connected": False, "keys": 0}
+    redis_info: dict[str, Any] = {"connected": False, "keys": 0}
     redis_cli = get_redis_client()
     if redis_cli is not None:
         try:
@@ -1047,7 +1048,7 @@ def cache_stats() -> Dict[str, Any]:
                 keys_count = int(dbsize())
             else:  # very old / fake clients
                 keys_count = sum(1 for _ in _scan_redis_keys(redis_cli, f"{_REDIS_KEY_PREFIX}*"))
-            redis_info: dict[str, Any] = {"connected": True, "keys": keys_count}
+            redis_info = {"connected": True, "keys": keys_count}
         except Exception as e:
             logger.debug("Redis cache_stats failed: %s", e)
             redis_info = {"connected": False, "error": "unavailable"}
