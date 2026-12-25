@@ -43,10 +43,7 @@ def test_melon_fetcher_returns_canonical_source_name():
             self._text = text
             self.attributes = attrs or {}
 
-        def text(self):
-            return self._text
-
-        def inner_text(self, strip=False):
+        def text(self, deep=True, separator="", strip=False):
             return self._text.strip() if strip else self._text
 
     class _FakeHTMLParser:

@@ -260,7 +260,7 @@ def translation_cache_stats() -> dict:
     except FileNotFoundError:
         files = []
 
-    redis_info = {"connected": False, "trans_keys": 0}
+    redis_info: dict[str, Any] = {"connected": False, "trans_keys": 0}
     redis_cli = get_redis_client()
     if redis_cli is not None:
         try:

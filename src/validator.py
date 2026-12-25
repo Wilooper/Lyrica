@@ -37,7 +37,7 @@ from src.logger import get_logger
 try:  # rapidfuzz is a small wheel and ~5-10x faster than difflib
     from rapidfuzz import fuzz as _rf_fuzz
 except ImportError:  # pragma: no cover - optional acceleration
-    _rf_fuzz = None
+    _rf_fuzz = None  # type: ignore[assignment]
 
 if _rf_fuzz is None:  # pragma: no cover - fallback keeps zero-config installs working
     from difflib import SequenceMatcher

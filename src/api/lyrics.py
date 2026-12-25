@@ -13,7 +13,7 @@ import os
 import weakref
 from datetime import datetime, timezone
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from pydantic import BeforeValidator
@@ -189,7 +189,7 @@ def _tier_from_config(cfg) -> str:
     return "plain"
 
 
-_LYRICS_RESPONSES = {
+_LYRICS_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"description": "Missing/oversized artist or song, bad tier or bad duration."},
     404: {"description": "No provider had the song (`not_found` / `no_match` / `tier_unavailable`)."},
     503: {"description": "All providers unavailable, or AI not configured for translate/romanize."},
@@ -267,9 +267,10 @@ async def v2_lyrics(
         tier_raw = requested_tier(legacy_ts, legacy_word, legacy_syllabus)
     if tier_raw is None and cfg is not None:
         tier_raw = _tier_from_config(cfg)
-    tier = normalize_tier(tier_raw if tier_raw is not None else "line")
-    if tier is None:
+    resolved_tier = normalize_tier(tier_raw if tier_raw is not None else "line")
+    if resolved_tier is None:
         return JSONResponse({"err": "bad_tier", "allowed": list(TIERS)}, status_code=400)
+    tier_name: str = resolved_tier
 
     lite_mode = _as_bool(lite)
     allow_lower_tier = (allow_lower or "true") != "false"
@@ -296,9 +297,9 @@ async def v2_lyrics(
     fast_mode = _flag(fast, cfg, "default_fast")
     sequence_value = _clean_sequence(_sanitize_text(sequence or "", 120))
 
-    timestamps = tier != "plain"
-    word_level = tier in ("word", "syllable")
-    syllabus_level = tier == "syllable"
+    want_ts = tier_name != "plain"
+    word_level = tier_name in ("word", "syllable")
+    syllabus_level = tier_name == "syllable"
     try:
         expected_duration_ms = parse_duration_ms(duration)
     except ValueError:
@@ -307,7 +308,7 @@ async def v2_lyrics(
     view_key = make_view_cache_key(
         artist,
         song,
-        timestamps=timestamps,
+        timestamps=want_ts,
         mood=False,
         metadata=False,
         translate=do_translate,
@@ -319,7 +320,7 @@ async def v2_lyrics(
         duration_ms=expected_duration_ms,
         extra={
             "v2": 1,
-            "tier": tier,
+            "tier": tier_name,
             "lite": lite_mode,
             "fields": sorted(fields_set) if fields_set else [],
         },
@@ -345,7 +346,7 @@ async def v2_lyrics(
             or abs(int(hit_dur) - int(expected_duration_ms)) <= DURATION_TOLERANCE_MS
         )
         if dur_ok:
-            if not allow_lower_tier and tier_rank(hit_tier) < tier_rank(tier):
+            if not allow_lower_tier and tier_rank(hit_tier) < tier_rank(tier_name):
                 return JSONResponse({"err": "tier_unavailable", "tier": hit_tier}, status_code=404)
             if is_stale:
                 async def _swr_refresh() -> None:
@@ -360,17 +361,17 @@ async def v2_lyrics(
                                 return
                             try:
                                 r_res, _rt, _rk, r_meta = await _get_raw_lyrics_async(
-                                    artist, song, timestamps=timestamps, pass_param=False,
+                                    artist, song, timestamps=want_ts, pass_param=False,
                                     sequence=sequence_value, fast_mode=fast_mode, fast_timeout=20,
                                     word_level=word_level, syllabus=syllabus_level,
                                     expected_duration_ms=expected_duration_ms, allow_lower=allow_lower_tier,
                                 )
                                 if r_res is not None:
                                     r_actual = detect_tier(r_res)
-                                    r_der = derive_view(r_res, tier)
-                                    r_eff = tier if tier_rank(tier) <= tier_rank(r_actual) else r_actual
+                                    r_der = derive_view(r_res, tier_name)
+                                    r_eff = tier_name if tier_rank(tier_name) <= tier_rank(r_actual) else r_actual
                                     r_tr = r_rom = None
-                                    if (do_translate or do_romanize) and get_key_manager().has_keys:
+                                    if r_der is not None and (do_translate or do_romanize) and get_key_manager().has_keys:
                                         r_tr, r_rom = await _run_ai_lines_async(
                                             r_der.get("data", r_der), do_translate, do_romanize, target_language
                                         )
@@ -379,7 +380,7 @@ async def v2_lyrics(
                                         r_pay["tr"] = r_tr
                                     if r_rom and (not fields_set or "rom" in fields_set):
                                         r_pay["rom"] = r_rom
-                                    if _view_is_cacheable(tier, r_actual, r_meta):
+                                    if _view_is_cacheable(tier_name, r_actual, r_meta):
                                         await save_view_async(view_key, r_pay, dumps_bytes(r_pay))
                             except Exception as exc:
                                 logger.debug("SWR refresh failed for %r - %r: %s", artist, song, exc)
@@ -411,7 +412,7 @@ async def v2_lyrics(
             raw_result, _raw_tier, _raw_key, raw_meta = await _get_raw_lyrics_async(
                 artist,
                 song,
-                timestamps=timestamps,
+                timestamps=want_ts,
                 pass_param=False,
                 sequence=sequence_value,
                 fast_mode=fast_mode,
@@ -437,11 +438,11 @@ async def v2_lyrics(
             return JSONResponse({"err": "upstream_unavailable"}, status_code=503)
 
         actual = detect_tier(raw_result)
-        if tier_rank(actual) < tier_rank(tier) and not allow_lower_tier:
+        if tier_rank(actual) < tier_rank(tier_name) and not allow_lower_tier:
             return JSONResponse({"err": "tier_unavailable", "tier": actual}, status_code=404)
 
-        derived = derive_view(raw_result, tier)
-        effective_tier = tier if tier_rank(tier) <= tier_rank(actual) else actual
+        derived = derive_view(raw_result, tier_name)
+        effective_tier = tier_name if tier_rank(tier_name) <= tier_rank(actual) else actual
 
         translated = romanized = None
         if do_translate or do_romanize:
@@ -449,7 +450,7 @@ async def v2_lyrics(
                 return JSONResponse({"err": "ai_unavailable"}, status_code=503)
             try:
                 translated, romanized = await _run_ai_lines_async(
-                    derived.get("data", derived),
+                    derived.get("data", derived) if derived is not None else {},
                     do_translate,
                     do_romanize,
                     target_language,
@@ -467,7 +468,7 @@ async def v2_lyrics(
         payload["rom"] = romanized
 
     body_bytes = _json_bytes(payload)
-    if _view_is_cacheable(tier, actual, raw_meta):
+    if _view_is_cacheable(tier_name, actual, raw_meta):
         try:
             await save_view_async(view_key, payload, body_bytes)
         except Exception as exc:

@@ -213,7 +213,7 @@ class KugouFetcher(BaseFetcher):
             })
 
         seen: set[str] = set()
-        unique: list[dict[str, str]] = []
+        unique: list[dict[str, object]] = []
         for c in candidates:
             if c["songId"] not in seen:
                 seen.add(c["songId"])

@@ -112,6 +112,8 @@ def _lrc_score(result: dict) -> tuple[float | None, str]:
         if not isinstance(line, dict):
             continue
         raw = line.get("start_time", line.get("start", line.get("time")))
+        if raw is None:
+            return 0.0, "non-numeric timestamp"
         try:
             starts.append(int(float(raw)))
         except (TypeError, ValueError, OverflowError):
@@ -139,8 +141,11 @@ def _range_overflow(result: dict, expected_ms: int) -> float:
     for line in _timed_lines(result):
         if not isinstance(line, dict):
             continue
+        raw_start = line.get("start_time", line.get("start", line.get("time")))
+        if raw_start is None:
+            continue
         try:
-            starts.append(int(float(line.get("start_time", line.get("start", line.get("time"))))))
+            starts.append(int(float(raw_start)))
         except (TypeError, ValueError):
             continue
     if not starts:

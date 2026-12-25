@@ -504,9 +504,9 @@ class ProviderRoutingIndex:
             for prov, entry in provs.items():
                 tot = entry["positives"] + entry["negatives"]
                 entry["hit_rate"] = round(entry["positives"] / tot, 4) if tot > 0 else 0.0
-                acc = lat_acc.get(prov)
-                if acc and acc[1] > 0:
-                    entry["avg_latency_ms"] = round(acc[0] / acc[1], 2)
+                acc_lat = lat_acc.get(prov)
+                if acc_lat and acc_lat[1] > 0:
+                    entry["avg_latency_ms"] = round(acc_lat[0] / acc_lat[1], 2)
 
             return {"enabled": True, "mode": "sqlite", "total_rows": total, "providers": provs}
         except Exception as exc:

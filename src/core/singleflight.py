@@ -16,7 +16,7 @@ class _SingleFlight:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._inflight: dict[str, threading.Event] = {}
-        self._async_inflight: dict[str, asyncio.Future] = {}
+        self._async_inflight: dict[str, tuple[asyncio.Future, threading.Event]] = {}
         self._leaders = 0
         self._followers = 0
         self._timeouts = 0
@@ -77,7 +77,10 @@ class _SingleFlight:
                 ev.set()
                 if not fut.done():
                     try:
-                        loop.call_soon_threadsafe(lambda: not fut.done() and fut.set_result(True))
+                        def _finish(f: asyncio.Future = fut) -> None:
+                            if not f.done():
+                                f.set_result(True)
+                        loop.call_soon_threadsafe(_finish)
                     except RuntimeError:
                         pass
             return

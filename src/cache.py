@@ -900,6 +900,8 @@ async def load_view_async(key: str) -> Optional[tuple[bytes, str, Optional[str],
     if not res:
         return None
     rec, is_stale = res
+    if not isinstance(rec, dict):
+        return None
     body = rec.get("body")
     if body is None:
         if rec.get("result") is None:
@@ -1045,7 +1047,7 @@ def cache_stats() -> Dict[str, Any]:
                 keys_count = int(dbsize())
             else:  # very old / fake clients
                 keys_count = sum(1 for _ in _scan_redis_keys(redis_cli, f"{_REDIS_KEY_PREFIX}*"))
-            redis_info = {"connected": True, "keys": keys_count}
+            redis_info: dict[str, Any] = {"connected": True, "keys": keys_count}
         except Exception as e:
             logger.debug("Redis cache_stats failed: %s", e)
             redis_info = {"connected": False, "error": "unavailable"}

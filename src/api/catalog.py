@@ -52,12 +52,12 @@ async def trending(
 ):
     country = _sanitize_text(request.query_params.get("country", "US"), 8).upper() or "US"
     countries_param = _sanitize_text(request.query_params.get("countries", ""), 64)
-    limit = _int_q(request, "limit", 20, 1, 100)
+    limit_val = _int_q(request, "limit", 20, 1, 100)
     try:
         if country and not countries_param:
             try:
                 country_enum = Country[country]
-                songs = await run_in_threadpool(trending_engine.fetch_trending_songs, country_enum, limit)
+                songs = await run_in_threadpool(trending_engine.fetch_trending_songs, country_enum, limit_val)
                 return {"status": "success", "data": {
                     "country": country, "trending": [s.to_dict() for s in songs],
                     "total": len(songs), "timestamp": _now()}}
@@ -70,7 +70,7 @@ async def trending(
             data = {}
             for c in country_list:
                 try:
-                    songs = await run_in_threadpool(trending_engine.fetch_trending_songs, Country[c], limit)
+                    songs = await run_in_threadpool(trending_engine.fetch_trending_songs, Country[c], limit_val)
                     data[c] = [s.to_dict() for s in songs]
                 except KeyError:
                     logger.warning("Invalid country code: %s", c)
@@ -91,17 +91,17 @@ def top_queries(
     country: str | None = Query(None, description=_COUNTRY_DOC + " Omit for global."),
     days: str | None = Query(None, description="Only count the last N days (integer, 1-3650). Omit for all time."),
 ):
-    limit = _int_q(request, "limit", 20, 1, 100)
+    limit_val = _int_q(request, "limit", 20, 1, 100)
     country = _sanitize_text(request.query_params.get("country", ""), 8).upper()
     days_raw = request.query_params.get("days")
-    days = _int_q(request, "days", 0, 0, 3650) if days_raw else None
-    if days is not None and days <= 0:
-        days = None
+    days_val: int | None = _int_q(request, "days", 0, 0, 3650) if days_raw else None
+    if days_val is not None and days_val <= 0:
+        days_val = None
     try:
-        top_q = trending_engine.get_top_queries(limit=limit, country=country or None, days=days)
+        top_q = trending_engine.get_top_queries(limit=limit_val, country=country or None, days=days_val)
         return {"status": "success", "data": {
             "scope": "global" if not country else f"country_{country}",
-            "time_window": f"{days} days" if days else "all_time",
+            "time_window": f"{days_val} days" if days_val else "all_time",
             "top_queries": [{"query": q, "count": c} for q, c in top_q],
             "total_unique": len(top_q), "timestamp": _now()}}
     except Exception as exc:
@@ -115,9 +115,9 @@ def trending_by_country(
     request: Request,
     limit: str | None = Query("10", description=_LIMIT_DOC),
 ):
-    limit = _int_q(request, "limit", 10, 1, 100)
+    limit_val = _int_q(request, "limit", 10, 1, 100)
     try:
-        top_by_country = trending_engine.get_top_queries_by_country(limit=limit)
+        top_by_country = trending_engine.get_top_queries_by_country(limit=limit_val)
         return {"status": "success", "data": {
             "countries": {country: [{"query": q, "count": c} for q, c in queries]
                           for country, queries in top_by_country.items()},
@@ -135,10 +135,10 @@ async def trending_vs_queries(
     limit: str | None = Query("10", description=_LIMIT_DOC),
 ):
     country = _sanitize_text(request.query_params.get("country", "US"), 8).upper() or "US"
-    limit = _int_q(request, "limit", 10, 1, 100)
+    limit_val = _int_q(request, "limit", 10, 1, 100)
     try:
         country_enum = Country[country]
-        comparison = await run_in_threadpool(trending_engine.get_trending_vs_user_queries, country_enum, limit)
+        comparison = await run_in_threadpool(trending_engine.get_trending_vs_user_queries, country_enum, limit_val)
         return {"status": "success", "data": comparison}
     except KeyError:
         return JSONResponse({"status": "error", "error": {
@@ -157,10 +157,10 @@ async def trending_intersection(
     limit: str | None = Query("10", description=_LIMIT_DOC),
 ):
     country = _sanitize_text(request.query_params.get("country", "US"), 8).upper() or "US"
-    limit = _int_q(request, "limit", 10, 1, 100)
+    limit_val = _int_q(request, "limit", 10, 1, 100)
     try:
         country_enum = Country[country]
-        matches = await run_in_threadpool(trending_engine.get_trending_intersection, country_enum, limit)
+        matches = await run_in_threadpool(trending_engine.get_trending_intersection, country_enum, limit_val)
         return {"status": "success", "data": {
             "country": country, "matches": matches,
             "total_matches": len(matches), "timestamp": _now()}}

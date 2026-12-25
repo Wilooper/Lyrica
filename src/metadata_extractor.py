@@ -67,7 +67,7 @@ async def get_musicbrainz_metadata(artist: str, song: str, client: Optional[http
     """Get metadata from MusicBrainz API (non-blocking async)."""
     http_cli = client or get_http_client()
     try:
-        params = {
+        params: dict[str, str | int] = {
             "query": f'"{song}" AND artist:"{artist}"',
             "fmt": "json",
             "limit": 1,
@@ -136,7 +136,7 @@ async def get_itunes_metadata(artist: str, song: str, client: Optional[httpx.Asy
     """Get metadata from iTunes Search API (non-blocking async)."""
     http_cli = client or get_http_client()
     try:
-        params = {
+        params: dict[str, str | int] = {
             "term": f"{artist} {song}",
             "entity": "song",
             "limit": 1,

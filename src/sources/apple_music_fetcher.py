@@ -896,7 +896,7 @@ class AppleMusicFetcher(BaseFetcher):
                 # ── Step 2: Try each search result for lyrics ────────────────
                 # Prefer exact artist match
                 artist_lower = artist.lower()
-                ranked = []
+                ranked: list[dict[str, Any]] = []
                 for s in songs:
                     s_artist = s.get("artistName", "").lower()
                     if artist_lower in s_artist:

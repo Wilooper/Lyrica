@@ -126,9 +126,15 @@ async def main() -> None:
             "rss_mb": rss_mb,
         }
         print(json.dumps(report, indent=2))
+        return report
     finally:
         ALL_FETCHERS.clear()
         ALL_FETCHERS.update(saved_fetchers)
+
+
+def run_benchmark() -> dict:
+    """Synchronous entrypoint used by ``python -m src.cli bench``."""
+    return asyncio.run(main())
 
 
 if __name__ == "__main__":

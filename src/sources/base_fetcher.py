@@ -85,7 +85,7 @@ def build_result(
     Centralising this prevents subtle key-name differences from
     breaking the validator / sentiment analyser downstream.
     """
-    result = {
+    result: dict = {
         "source": source,
         "artist": artist,
         "title": title,

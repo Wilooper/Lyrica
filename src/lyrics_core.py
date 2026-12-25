@@ -370,7 +370,7 @@ async def _get_raw_lyrics_async(
     lower_tier_fallback = (cached_rec["result"], cached_rec.get("tier") or "plain") if (cached_rec and _source_matches(cached_rec, sequence, pass_param)) else None
     upgrade_marker = f"{target_key}:tier:{wanted}"
 
-    if lower_tier_fallback and await asyncio.to_thread(negative_cache.get, upgrade_marker):
+    if lower_tier_fallback and await asyncio.to_thread(lambda: negative_cache.get(upgrade_marker)):
         return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
 
     neg_write_scope, neg_read_scopes = _negative_scopes(timestamps, word_level, syllabus, pass_param)

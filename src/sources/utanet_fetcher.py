@@ -171,7 +171,7 @@ class UtanetFetcher(BaseFetcher):
         if not lyric_el:
             return None
 
-        lyric_text = lyric_el.inner_text(strip=True)
+        lyric_text = lyric_el.text(separator="\n", strip=True)
         if not lyric_text:
             return None
 

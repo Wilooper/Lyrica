@@ -68,11 +68,12 @@ def _parse_lyricsfile_words(lyricsfile: str) -> list[dict]:
     for i, line in enumerate(doc.get("lines") or []):
         if not isinstance(line, dict):
             continue
-        start = line.get("start_ms")
-        if start is None:
+        start_raw = line.get("start_ms")
+        if start_raw is None:
             continue
-        start = int(start)
-        end = int(line.get("end_ms")) if line.get("end_ms") is not None else start + 4000
+        start = int(start_raw)
+        end_raw = line.get("end_ms")
+        end = int(end_raw) if end_raw is not None else start + 4000
 
         words_in = line.get("words") or []
         words: list[dict] = []

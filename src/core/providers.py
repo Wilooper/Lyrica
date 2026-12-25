@@ -493,7 +493,7 @@ class _ProviderState:
                 if self.state == "probing" and from_probe:
                     self._handle_probe_failure_locked(now, max_strikes, max_hold, reason=self.last_error)
                 elif self.state in ("healthy", "degraded"):
-                    if len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
+                    if self.window.maxlen is not None and len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
                         self._transition_locked("suspect", now, self.last_error)
                         should_spawn_suspect = True
                     else:

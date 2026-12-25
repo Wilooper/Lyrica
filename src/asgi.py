@@ -19,13 +19,6 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.core.jsonx import HAS_ORJSON
-
-if HAS_ORJSON:
-    from fastapi.responses import ORJSONResponse as _DefaultJSONResponse
-else:
-    _DefaultJSONResponse = JSONResponse
-
 from src import __version__
 from src.api import admin as admin_api
 from src.api import catalog as catalog_api
@@ -33,9 +26,17 @@ from src.api import home as home_api
 from src.api import lyrics as lyrics_api
 from src.api import meta as meta_api
 from src.api.docs import TAGS_METADATA, unique_operation_id
+from src.core.jsonx import HAS_ORJSON
 from src.core.tiers import TIERS
 from src.api import misc as misc_api
 from src.logger import get_logger, request_id_var
+
+_DefaultJSONResponse: type[JSONResponse]
+if HAS_ORJSON:
+    from fastapi.responses import ORJSONResponse
+    _DefaultJSONResponse = ORJSONResponse
+else:
+    _DefaultJSONResponse = JSONResponse
 
 logger = get_logger("asgi")
 

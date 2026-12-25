@@ -104,11 +104,11 @@ class TrendingAnalyticsEngine:
         # other without deadlocking. Flask's threaded worker pool calls these
         # from many threads simultaneously.
         self._lock = threading.RLock()
-        self.trending_cache = {}  # {country: (data, timestamp)}
+        self.trending_cache: Dict[str, Tuple[List[TrendingSong], datetime]] = {}  # {country: (data, timestamp)}
         # Bounded deque prevents unbounded memory growth on Render's 512MB free tier
-        self.user_queries = deque(maxlen=10000)
-        self.query_cache = defaultdict(int)  # {query: count}
-        self.country_query_cache = defaultdict(lambda: defaultdict(int))  # {country: {query: count}}
+        self.user_queries: deque[UserQuery] = deque(maxlen=10000)
+        self.query_cache: Dict[str, int] = defaultdict(int)  # {query: count}
+        self.country_query_cache: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))  # {country: {query: count}}
         # Counter maps are bounded independently of the deque: once exceeded,
         # they are rebuilt from the (bounded) deque instead of growing forever.
         self._max_unique_queries = 20000
@@ -399,20 +399,21 @@ class TrendingAnalyticsEngine:
     def get_cache_status(self) -> Dict:
         """Get status of current cache"""
         with self._lock:
-            cache_info = {
+            cache_details: Dict[str, Dict] = {}
+            cache_info: Dict[str, object] = {
                 'total_cached_countries': len(self.trending_cache),
                 'cached_countries': [c.upper() for c in self.trending_cache.keys()],
                 'total_recorded_queries': len(self.user_queries),
                 'unique_global_queries': len(self.query_cache),
                 'countries_with_queries': len(self.country_query_cache),
                 'cache_ttl_hours': self.cache_ttl.total_seconds() / 3600,
-                'cache_details': {}
+                'cache_details': cache_details
             }
 
             for country, (data, timestamp) in self.trending_cache.items():
                 age = datetime.now() - timestamp
                 is_valid = age < self.cache_ttl
-                cache_info['cache_details'][country.upper()] = {
+                cache_details[country.upper()] = {
                     'cached_at': timestamp.isoformat(),
                     'age_minutes': int(age.total_seconds() / 60),
                     'is_valid': is_valid,
@@ -453,7 +454,7 @@ class TrendingAnalyticsEngine:
         Parse Apple Music API trending data into TrendingSong objects.
         Validates and extracts all available metadata.
         """
-        songs = []
+        songs: List[TrendingSong] = []
         
         try:
             # Apple Music API structure: { "feed": { "results": [ songs ] } }
@@ -589,7 +590,7 @@ class TrendingAnalyticsEngine:
     
     def _filter_queries_by_date(self, queries: Dict, cutoff_date: datetime, country: Optional[str] = None) -> Dict:
         """Filter queries to only include those after cutoff date (and country if given)."""
-        filtered = {}
+        filtered: Dict[str, int] = {}
         country_upper = country.upper() if country else None
 
         for query_obj in self.user_queries:
@@ -629,9 +630,9 @@ if __name__ == "__main__":
         ("user456", "BTS", "IN"),
     ]
     
-    for user_id, query, country in sample_queries:
-        engine.record_user_query(user_id, query, country)
-        print(f"  Recorded: {query} ({country.upper()})")
+    for user_id, query, country_code in sample_queries:
+        engine.record_user_query(user_id, query, country_code)
+        print(f"  Recorded: {query} ({country_code.upper()})")
     
     # Get top queries
     print("\n=== Top Queries ===")

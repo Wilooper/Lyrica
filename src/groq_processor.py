@@ -25,7 +25,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
+from typing import Any, Optional
 
 from groq import AsyncGroq, AuthenticationError, RateLimitError, APIError
 
@@ -313,7 +313,7 @@ async def process_lyrics(
           - "romanized": list[str] | None (if romanize requested)
           - "metadata": dict with processing info
     """
-    result = {
+    result: dict[str, Any] = {
         "translated": None,
         "romanized": None,
         "metadata": {
