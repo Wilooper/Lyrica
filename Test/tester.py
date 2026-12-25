@@ -17,9 +17,7 @@ Requirements:
 
 import argparse
 import json
-import sys
 import time
-import traceback
 from datetime import datetime, timezone
 from typing import Any
 
@@ -691,7 +689,7 @@ class LyricaTester:
                 checks=[{"label": "Requires perma_url from search", "ok": False, "detail": "No perma_url obtained from search — skipping"}],
                 error="Could not get perma_url from JioSaavn search",
             ))
-            print(f"  ⏭️  [SKIP] JioSaavn Play  GET /api/jiosaavn/play")
+            print("  ⏭️  [SKIP] JioSaavn Play  GET /api/jiosaavn/play")
             return
 
         r, ms, err = self._get("/api/jiosaavn/play", {"songLink": perma_url})
@@ -808,7 +806,6 @@ class LyricaTester:
         r, ms, err = self._get("/")
         checks = []
         if r is not None:
-            enc = r.headers.get("Content-Encoding", "")
             # requests auto-decompresses; check if server sent gzip
             checks.append({"label": "HTTP 200", "ok": r.status_code == 200, "detail": f"Got {r.status_code}"})
             # Try requesting explicitly compressed
@@ -830,7 +827,7 @@ class LyricaTester:
 
     def run_all(self):
         print(f"\n{'='*60}")
-        print(f"  LYRICA API TESTER")
+        print("  LYRICA API TESTER")
         print(f"  Base URL : {self.base}")
         print(f"  Admin Key: {'set' if self.admin else 'not set'}")
         print(f"  Started  : {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}")

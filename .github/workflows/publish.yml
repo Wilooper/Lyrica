@@ -2,9 +2,14 @@ name: Build and Publish Docker Image
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "v2-beta-rollout"]
     tags: ["v*.*.*"]
+  pull_request:
+    branches: ["main", "v2-beta-rollout"]
   workflow_dispatch: {}
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,53 +20,124 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  build-and-push:
+  build-and-test:
+    name: Build & Smoke Test (512 MB limit)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local linux/amd64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: lyrica:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Report image size
+        run: |
+          SIZE_BYTES=$(docker image inspect lyrica:ci-test --format='{{.Size}}')
+          SIZE_MB=$(python3 -c "print(f'{${SIZE_BYTES}/1048576:.1f}')")
+          echo "Image size: ${SIZE_MB} MB"
+          {
+            echo "### Docker Image Build Summary"
+            echo ""
+            echo "- **Image size (linux/amd64):** \`${SIZE_MB} MB\`"
+            docker images lyrica:ci-test --format '- **Repository/Tag:** `{{.Repository}}:{{.Tag}}` (`{{.Size}}`)'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test under 512 MB RAM limit
+        run: |
+          set -euo pipefail
+          docker run -d --name lyrica-smoke \
+            --memory=512m --memory-swap=512m \
+            -e PORT=10000 \
+            -e LYRICA_PROFILE=low \
+            -e WEB_CONCURRENCY=1 \
+            -e TRUST_PROXY=1 \
+            -p 10000:10000 \
+            lyrica:ci-test
+
+          trap 'docker logs lyrica-smoke || true; docker rm -f lyrica-smoke || true' EXIT
+
+          # Wait up to 30s for container readiness on dynamic Render-style PORT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:10000/health > /dev/null; then
+              echo "Health check passed after ${i}s"
+              break
+            fi
+            sleep 1
+            if [ "$i" -eq 30 ]; then
+              echo "Container failed health check within 30s"
+              exit 1
+            fi
+          done
+
+          # Probe core endpoints
+          curl -sf http://127.0.0.1:10000/health | head -c 500
+          echo ""
+          curl -sf http://127.0.0.1:10000/v2/capabilities | head -c 500
+          echo ""
+
+          # Record live memory usage under 512 MB limit
+          STATS=$(docker stats --no-stream --format '{{.MemUsage}} ({{.MemPerc}})' lyrica-smoke)
+          echo "Container memory usage: ${STATS}"
+          {
+            echo "- **Smoke test RAM (512 MB limit):** \`${STATS}\`"
+            echo "- **Dynamic PORT=10000 \`/health\` & \`/v2/capabilities\`:** PASS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish Multi-Arch Image to GHCR
+    needs: build-and-test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-      pull-requests: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU (for arm64 builds)
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute tags
+      - name: Compute image tags
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: |
             latest=${{ github.ref_type == 'tag' }}
           tags: |
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
-            type=sha,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/v2-beta-rollout' }}
+            type=sha,prefix=sha-,enable=${{ github.ref_type == 'branch' }}
             type=semver,pattern={{version}},enable=${{ github.ref_type == 'tag' }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ github.ref_type == 'tag' }}
             type=semver,pattern={{major}},enable=${{ github.ref_type == 'tag' }}
 
-      - name: Get latest commit message
-        id: commit
-        run: |
-          echo "message<<EOF" >> $GITHUB_OUTPUT
-          git log -1 --pretty=%B >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-          echo "short_sha=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -71,10 +147,12 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Add version label to Docker image
-        if: github.ref_type != 'tag'
+      - name: Write published tags summary
         run: |
-          TAGS="${{ steps.meta.outputs.tags }}"
-          for tag in $TAGS; do
-            echo "Pushed: $tag"
-          done
+          {
+            echo "### Published Docker Images"
+            echo ""
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -7,16 +7,22 @@ __pycache__
 *.egg
 dist/
 build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # ── Environment / Secrets ─────────────
 .env
 .env.*
-!.env.example
+.lyrica.config
+.lyrica.config.*
 
-# ── Git ───────────────────────────────
+# ── Git & CI ──────────────────────────
 .git
 .gitignore
 .github
+.pre-commit-config.yaml
+.agents/
 
 # ── Virtual Environments ─────────────
 venv/
@@ -30,12 +36,19 @@ env/
 *.swo
 *~
 
-# ── Docker ────────────────────────────
+# ── Docker / Dev / Deployment Meta ───
 Dockerfile
 docker-compose.yml
 .dockerignore
+render.yaml
+Makefile
+pyproject.toml
+requirements-dev.txt
+vulture_whitelist.py
+openapi.json
+mkdocs.yml
 
-# ── Documentation (not needed at runtime)
+# ── Docs, Tests, Scripts & Artifacts ──
 docs/
 guide/
 Test/
@@ -46,21 +59,18 @@ scripts/
 *.patch
 benchmark_*.json
 *.md
-!README.md
 LICENSE
 CODE_OF_CONDUCT.md
 CONTRIBUTING.md
 SECURITY.md
-.pytest_cache/
-
-# ── CI / Config ───────────────────────
-.agents/
-openapi.json
+*.png
+*.log
+*.sqlite*
 
 # ── Unused third-party backend ───────
 lyricsplus/
 
-# ── Cache (rebuilt at runtime) ────────
+# ── Runtime State (rebuilt at runtime) ─
 cache_data/
 data/
 logs/

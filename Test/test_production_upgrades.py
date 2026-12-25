@@ -13,7 +13,7 @@ import asyncio
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.config import GROQ_MODEL, REDIS_URL
+from src.config import GROQ_MODEL
 from src.cache import make_cache_key, save_to_cache, load_from_cache, cache_stats, clear_cache
 from src.translation_cache import make_translation_cache_key, save_translation_cache, load_translation_cache, translation_cache_stats
 from src.metadata_extractor import get_song_metadata_async, format_metadata
@@ -74,7 +74,7 @@ def test_cache_multi_tier():
     print(f"  [PASS] Translation cache stats: L1 items = {t_stats['memory_l1_items']}")
 
     # Clear
-    clear_result = clear_cache()
+    clear_cache()
     print("  [PASS] Cache clear works")
 
 

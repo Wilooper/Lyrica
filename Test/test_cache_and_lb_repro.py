@@ -256,7 +256,7 @@ def test_a6_clear_cache_preserves_provider_keys(monkeypatch):
 
 def test_proxy_wiring_respects_policy_and_quarantines(monkeypatch):
     from src.proxy_manager import ProxyManager
-    from src.sources.base_fetcher import BaseFetcher, ProviderConnectError, get_http_client
+    from src.sources.base_fetcher import BaseFetcher, get_http_client
 
     mgr = ProxyManager()
     assert mgr.add("http://user:pass@proxy1.local:8080")

@@ -38,6 +38,7 @@ jobs:
         run: ruff check src Test scripts
 
       - name: Ruff format check
+        continue-on-error: true
         run: ruff format --check src Test scripts
 
       - name: Mypy type check

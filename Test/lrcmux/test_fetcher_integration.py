@@ -19,7 +19,7 @@ async def test_fetcher():
         print("Failed to fetch Cheema Y - Jackpot")
         sys.exit(1)
         
-    print(f"Status: SUCCESS")
+    print("Status: SUCCESS")
     print(f"Source: {res.get('source')}")
     print(f"Artist: {res.get('artist')}")
     print(f"Title: {res.get('title')}")
@@ -41,7 +41,7 @@ async def test_fetcher():
         print("Failed to fetch Rick Astley - Never Gonna Give You Up")
         sys.exit(1)
         
-    print(f"Status: SUCCESS")
+    print("Status: SUCCESS")
     print(f"Source: {res.get('source')}")
     print(f"Artist: {res.get('artist')}")
     print(f"Title: {res.get('title')}")

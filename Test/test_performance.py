@@ -21,8 +21,6 @@ from src.cache import (
     make_cache_key,
     save_to_cache,
     load_from_cache,
-    clear_cache,
-    cache_stats,
 )
 from _asgi_compat import create_app  # noqa: E402
 

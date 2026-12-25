@@ -9,8 +9,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.sources.genius_fetcher import (
     _extract_container_contents,
-    _html_to_text,
-    _clean,
     _parse_lyrics_page,
 )
 

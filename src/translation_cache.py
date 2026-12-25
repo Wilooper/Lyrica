@@ -81,7 +81,18 @@ class _TranslationMemoryCache:
             return count
 
 
-_TRANS_MEM_CACHE = _TranslationMemoryCache(capacity=1000)
+def _default_trans_l1_capacity() -> int:
+    raw = os.getenv("LYRICA_TRANS_L1_MAX", "").strip()
+    if raw:
+        return max(1, int(raw))
+    try:
+        from src.core.profiles import resolve_profile
+        return 250 if resolve_profile().name == "low" else 1000
+    except Exception:
+        return 500
+
+
+_TRANS_MEM_CACHE = _TranslationMemoryCache(capacity=_default_trans_l1_capacity())
 
 
 def make_translation_cache_key(

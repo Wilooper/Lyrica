@@ -1,5 +1,5 @@
 # ============================================================
-# Lyrica API — Production Dockerfile (multi-stage)
+# Lyrica API — Production Dockerfile (multi-stage, 512 MB tuned)
 #
 # Usage:
 #   docker build -t lyrica .
@@ -7,61 +7,49 @@
 #
 # Or with docker compose:
 #   docker compose up -d
-#
-# Features:
-#   - Multi-stage build (smaller final image)
-#   - Non-root user for security
-#   - Health checks built in
-#   - Aggressive production defaults
-#   - Optimized layer caching
 # ============================================================
 
-# ── Stage 1: Builder ─────────────────────────────────────────
+# ── Stage 1: Builder (wheel-only, no compilers/git) ──────────
 FROM python:3.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /build
 
-# Install build dependencies in a separate layer (cached unless requirements change)
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        build-essential gcc git libffi-dev libssl-dev && \
-    rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
-RUN pip install --upgrade pip && \
-    pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN pip install --no-cache-dir --prefer-binary --prefix=/install -r requirements.txt
 
 
 # ── Stage 2: Production Runtime ──────────────────────────────
 FROM python:3.11-slim AS runtime
 
-# Labels for container metadata
 LABEL maintainer="Lyrica <https://github.com/Wilooper/Lyrica>" \
       version="2.0.0b1" \
       description="Lyrica — Production-grade lyrics aggregation API"
 
-# Environment defaults for production
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONHASHSEED=random \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    # ── App defaults ──
+    # Reduce glibc malloc arena fragmentation under strict 512 MB limits
+    MALLOC_ARENA_MAX=2 \
+    # ── App defaults (Render overrides PORT dynamically) ──
     PORT=7860 \
     LYRICA_ENV=production \
     LOG_LEVEL=WARNING \
     LYRICA_DATA_DIR=/data \
-    # ── Cache defaults (aggressive for production) ──
     CACHE_TTL=604800 \
-    # ── Security ──
     PYTHONPATH=/app
 
 WORKDIR /app
 
-# Install only runtime dependencies (no build tools)
+# Only install tini for PID 1 signal reaping (SIGTERM → graceful shutdown).
+# HEALTHCHECK uses Python stdlib urllib (no curl needed).
+# manylinux wheels for lxml/selectolax bundle their native libs statically.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        curl tini libxml2 libxslt1.1 && \
+    apt-get install -y --no-install-recommends tini && \
     rm -rf /var/lib/apt/lists/*
 
 # Create non-root user and writable runtime directories
@@ -73,20 +61,20 @@ RUN groupadd -r lyrica && \
 # Copy installed Python packages from builder
 COPY --from=builder /install /usr/local
 
-# Copy application code
-COPY --chown=lyrica:lyrica . /app
+# Copy only runtime application files (keeps image minimal and avoids leaking dotfiles)
+COPY --chown=lyrica:lyrica run.py ./
+COPY --chown=lyrica:lyrica src/ ./src/
+COPY --chown=lyrica:lyrica templates/ ./templates/
+COPY --chown=lyrica:lyrica static/ ./static/
 
-# Health check — lightweight liveness endpoint (no Redis/network I/O)
+# Lightweight liveness probe via stdlib urllib (no curl dependency)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD curl -sf http://localhost:${PORT}/health || exit 1
+    CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '7860'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=5).read()" || exit 1
 
 EXPOSE ${PORT}
 
-# Switch to non-root user
 USER lyrica
 
-# Use tini as PID 1 for proper signal handling (SIGTERM → graceful shutdown)
 ENTRYPOINT ["tini", "--"]
 
-# Start the ASGI app with uvicorn (uvloop + httptools + profile-aware workers)
 CMD ["python", "run.py"]

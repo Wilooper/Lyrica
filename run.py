@@ -32,6 +32,7 @@ if __name__ == "__main__":
         "reload": debug,
         "access_log": access_log,
         "timeout_keep_alive": 30,
+        "timeout_graceful_shutdown": int(os.getenv("LYRICA_GRACEFUL_SHUTDOWN_TIMEOUT", "15")),
         "backlog": 2048,
         "loop": "uvloop" if _has_mod("uvloop") else "asyncio",
         "http": "httptools" if _has_mod("httptools") else "h11",

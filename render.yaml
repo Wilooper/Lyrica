@@ -6,8 +6,7 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
-      - key: PORT
-        value: "7860"
+      # Render injects PORT dynamically (default 10000); do not hardcode it here.
       - key: LYRICA_PROFILE
         value: low
       - key: WEB_CONCURRENCY
@@ -16,6 +15,8 @@ services:
         value: /data
       - key: TRUST_PROXY
         value: "1"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
     # Persistent disk requires a paid plan (e.g. plan: starter) on Render:
     # disk:
     #   name: lyrica-data
