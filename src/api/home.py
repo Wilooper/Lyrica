@@ -14,10 +14,7 @@ router = APIRouter()
 _SOURCE_LABELS = {
     "genius": "Genius (GENIUS_TOKEN optional)",
     "lrclib": "LRCLIB",
-    "netease": "NetEase (via syncedlyrics)",
-    "megalobiz": "Megalobiz (via syncedlyrics)",
-    "musixmatch": "Musixmatch (needs MUSIXMATCH_TOKEN)",
-    "lrcmux": "Lrcmux (Musixmatch via api.lrcmux.dev)",
+    "lrcmux": "Lrcmux (api.lrcmux.dev)",
     "apple_music": "Apple Music (needs APPLE_MUSIC_DEVELOPER_TOKEN)",
     "kugou": "Kugou (Chinese)",
     "melon": "Melon / Utanet (Korean)",

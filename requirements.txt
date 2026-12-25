@@ -21,7 +21,6 @@ python-dotenv==1.2.2        # load .env in development
 pyyaml>=6.0                 # parse LRCLIB Lyricsfile YAML for word-level sync
 
 # ── Lyrics sources ───────────────────────────────────────────
-syncedlyrics==1.0.1         # Synced LRC lyrics: NetEase, Megalobiz, Musixmatch
 selectolax>=0.3.21          # HTML parsing for the Melon (Utanet) fetcher
 lxml>=5.0.0                 # XML/TTML parsing for Apple Music (when token set)
 

@@ -12,7 +12,8 @@ import logging
 from urllib.parse import quote
 
 from src.core.ttml import parse_ttml
-from src.core.verifier import DURATION_TOLERANCE_MS
+from src.core.verifier import DURATION_TOLERANCE_MS, score_candidate
+from src.validator import validate_lyrics_match
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
 
 logger = logging.getLogger("unison_fetcher")
@@ -54,18 +55,28 @@ class UnisonFetcher(BaseFetcher):
         except Exception as exc:
             raise ProviderBadResponse(f"Unison invalid search JSON: {exc}") from exc
 
-        if duration_ms and candidates:
-            def _dur_key(cand: dict) -> tuple[int, int]:
-                try:
-                    c_ms = int(float(cand.get("duration") or 0) * 1000)
-                except (TypeError, ValueError):
-                    return (1, 0)
-                if c_ms <= 0:
-                    return (1, 0)
-                delta = abs(c_ms - duration_ms)
-                return (0 if delta <= DURATION_TOLERANCE_MS else 2, delta)
-
-            candidates = sorted(candidates, key=_dur_key)
+        if candidates:
+            scored: list[tuple[float, int, int, dict]] = []
+            for cand in candidates:
+                # Reject any candidate whose title/artist does not actually match the request
+                # (handles same-artist wrong-song results like "Mangal Rang" for "Palat").
+                if not validate_lyrics_match(artist, song, cand, threshold=0.65).get("valid"):
+                    continue
+                meta_score = score_candidate(artist, song, cand)
+                dur_bucket = 1
+                dur_delta = 0
+                if duration_ms:
+                    try:
+                        c_ms = int(float(cand.get("duration") or 0) * 1000)
+                    except (TypeError, ValueError):
+                        c_ms = 0
+                    if c_ms > 0:
+                        dur_delta = abs(c_ms - duration_ms)
+                        dur_bucket = 0 if dur_delta <= DURATION_TOLERANCE_MS else 2
+                scored.append((meta_score, dur_bucket, dur_delta, cand))
+            # Prefer duration-compatible high-metadata-score candidates
+            scored.sort(key=lambda item: (item[1] if duration_ms else 0, -item[0], item[2]))
+            candidates = [item[3] for item in scored]
 
         for cand in candidates[:_MAX_CANDIDATES]:
             tid = cand.get("id")
@@ -80,7 +91,10 @@ class UnisonFetcher(BaseFetcher):
                 continue
             if not payload.get("success", True):
                 continue
-            ttml = (payload.get("data") or {}).get("lyrics") or ""
+            pdata = payload.get("data")
+            if not isinstance(pdata, dict):
+                continue
+            ttml = pdata.get("lyrics") or ""
             plain, timed = parse_ttml(ttml)
             if not plain:
                 continue
@@ -92,15 +106,20 @@ class UnisonFetcher(BaseFetcher):
                 except (TypeError, ValueError):
                     cand_duration_ms = None
 
+            # Always report the provider's actual artist/title so verify_result() can catch mismatches.
+            ret_artist = str(pdata.get("artist") or cand.get("artist") or artist)
+            ret_title = str(
+                pdata.get("song") or pdata.get("title") or cand.get("song") or cand.get("title") or song
+            )
             return build_result(
                 source="unison",
-                artist=artist,
-                title=song,
+                artist=ret_artist,
+                title=ret_title,
                 lyrics=plain,
                 has_timestamps=bool(timed),
                 timed_lyrics=timed,
                 song_id=str(tid),
-                album=cand.get("album"),
+                album=pdata.get("album") or cand.get("album"),
                 duration_ms=cand_duration_ms,
                 sync_level="word" if (timed and any(t.get("words") for t in timed)) else ("line" if timed else None),
                 strategy="candidate_network",
@@ -126,14 +145,15 @@ class UnisonFetcher(BaseFetcher):
             return None
         if not payload.get("success", True):
             return None
-        ttml = (payload.get("data") or {}).get("lyrics") or ""
+        pdata = payload.get("data") or {}
+        ttml = pdata.get("lyrics") or ""
         plain, timed = parse_ttml(ttml)
         if not plain:
             return None
         return build_result(
             source="unison",
-            artist=artist,
-            title=song,
+            artist=str(pdata.get("artist") or artist),
+            title=str(pdata.get("song") or pdata.get("title") or song),
             lyrics=plain,
             has_timestamps=bool(timed),
             timed_lyrics=timed,

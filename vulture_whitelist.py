@@ -41,9 +41,6 @@ from src.sources.lrc_red_fetcher import LrcRedFetcher  # noqa: F401
 from src.sources.lrclib_fetcher import LRCLIBFetcher  # noqa: F401
 from src.sources.lrcmux_fetcher import LrcmuxFetcher  # noqa: F401
 from src.sources.lyricsovh_fetcher import LyricsOvhFetcher  # noqa: F401
-from src.sources.megalobiz_fetcher import MegalobizFetcher  # noqa: F401
-from src.sources.musixmatch_fetcher import MusixmatchFetcher  # noqa: F401
-from src.sources.netease_fetcher import NetEaseFetcher  # noqa: F401
 from src.sources.petitlyrics_fetcher import PetitLyricsFetcher  # noqa: F401
 from src.sources.qqmusic_fetcher import QQMusicFetcher  # noqa: F401
 from src.sources.unison_fetcher import UnisonFetcher  # noqa: F401

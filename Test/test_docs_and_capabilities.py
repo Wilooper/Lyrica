@@ -155,8 +155,8 @@ def test_sequence_is_forwarded(client, monkeypatch):
         return None, None, "k", {"outcome": "not_found"}
 
     monkeypatch.setattr(lyrics_api, "_get_raw_lyrics_async", spy)
-    client.get("/v2/lyrics?artist=A&song=B&sequence=lrclib,netease")
-    assert seen["sequence"] == "lrclib,netease"
+    client.get("/v2/lyrics?artist=A&song=B&sequence=lrclib,lrcmux")
+    assert seen["sequence"] == "lrclib,lrcmux"
     seen.clear()
     client.get("/v2/lyrics?artist=A&song=B")
     assert seen["sequence"] is None
@@ -174,8 +174,8 @@ def test_sequence_is_canonicalised_so_junk_cannot_fragment_the_cache(client, mon
         client.get(f"/v2/lyrics?artist=A&song=B&sequence={value}")
     assert seen == [None, None, None, None]  # all behave (and cache) like the default
     seen.clear()
-    client.get("/v2/lyrics?artist=A&song=B&sequence=NetEase,junk,2,lrclib")
-    assert seen == ["netease,lrclib"]  # resolved, de-duplicated, order kept
+    client.get("/v2/lyrics?artist=A&song=B&sequence=LrcMux,junk,2,lrclib")
+    assert seen == ["lrcmux,lrclib"]  # resolved, de-duplicated, order kept
 
 
 async def _not_found_async(*a, **k):
@@ -197,7 +197,7 @@ def test_every_fetcher_declares_valid_tiers():
 
 
 def test_capability_codes():
-    expected = {"genius": "P", "lrclib": "WLP", "unison": "WLP", "kugou": "WLP", "netease": "LP", "kuwo": "LP"}
+    expected = {"genius": "P", "lrclib": "WLP", "unison": "WLP", "kugou": "WLP", "kuwo": "LP"}
     for name, code in expected.items():
         assert tier_code(ALL_FETCHERS[name]) == code, name
 
@@ -205,7 +205,7 @@ def test_capability_codes():
 def test_controller_routing_tables_follow_declared_tiers():
     for name in ("lrclib", "lrcmux", "lrc_red", "unison", "better_lyrics", "kugou"):
         assert name in fc._WORD_CAPABLE, name
-    assert "netease" not in fc._WORD_CAPABLE
+    assert "kuwo" not in fc._WORD_CAPABLE
     assert set(fc._PLAIN_ONLY) == {n for n, f in ALL_FETCHERS.items() if fetcher_tiers(f) == ("plain",)}
 
 

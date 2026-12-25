@@ -181,6 +181,29 @@ def _adaptive_threshold(text: str, base: float) -> float:
     return base
 
 
+_SUBTITLE_SEP_RE = re.compile(r'^\s*(?:[-–—:]|\(|\[)')
+
+
+def _is_subtitle_prefix(raw_returned: str, raw_requested: str) -> bool:
+    """True if ``raw_returned`` is ``raw_requested`` followed by a subtitle separator
+    like ``' - '``, ``' ('``, ``' ['``, or ``' : '`` (common in soundtrack/Bollywood titles,
+    e.g. ``'Palat - Tera Hero Idhar Hai'`` or ``'Palat (Tera Hero Idhar Hai)'``)."""
+    req = normalize_string(raw_requested)
+    if len(req) < 3 or not raw_returned:
+        return False
+    raw_ret = raw_returned.strip().lower()
+    # Compare prefix in normalized space while verifying the raw boundary is a separator.
+    ret_norm = normalize_string(raw_ret)
+    if not ret_norm.startswith(req) or len(ret_norm) <= len(req):
+        return False
+    # Check raw title right after the matched prefix characters.
+    prefix_match = re.match(r'^' + re.escape(req).replace(r'\ ', r'\s+'), raw_ret)
+    if not prefix_match:
+        return False
+    tail = raw_ret[prefix_match.end():]
+    return bool(_SUBTITLE_SEP_RE.match(tail))
+
+
 def _is_extension_suffix(returned: str, requested: str) -> bool:
     """
     True if `returned` title is `requested` title + a recognised extension.
@@ -222,6 +245,10 @@ def validate_lyrics_match(
     req_artists          = split_artists(requested_artist)
     norm_req_song        = normalize_string(requested_song)
     ret_artists, ret_song = extract_artist_song_from_result(result)
+    raw_ret_song = str(
+        result.get("song") or result.get("song_title") or result.get("title")
+        or result.get("name") or result.get("trackName") or ""
+    )
 
     # ── Guard: no song title → trust fetcher ─────────────────────────────────
     if not ret_song:
@@ -248,7 +275,9 @@ def validate_lyrics_match(
     # correct by definition — the requested title is the base of the returned.
     # Extension flag: returned title is requested title + feat./remix/etc.
     # If True, the song IS the requested song — just with extra attribution info.
-    is_extension = _is_extension_suffix(ret_song, norm_req_song)
+    is_known_ext = _is_extension_suffix(ret_song, norm_req_song)
+    is_subtitle = _is_subtitle_prefix(raw_ret_song, requested_song)
+    is_extension = is_known_ext or is_subtitle
 
     song_ok = song_sim >= song_thresh or is_extension
 
@@ -302,7 +331,7 @@ def validate_lyrics_match(
             #    but must also check that the artist fields aren't completely
             #    unrelated (different genre/scene entirely).
             #    Extra guard: reject if best_artist == 0 (totally different names)
-            if is_extension and best_artist >= 0.20:
+            if is_known_ext and best_artist >= 0.20:
                 found = True
                 method = "Extension collab accepted"
                 break
@@ -311,8 +340,11 @@ def validate_lyrics_match(
     if found and song_ok:
         logger.info(f"✓ {method}: '{requested_artist}'-'{requested_song}' "
                     f"[a={best_artist:.2f} s={song_sim:.2f}]")
-        return _ok(f"Matched via {method}", best_artist, song_sim,
-                   ret_artists, ret_song, False)
+        out = _ok(f"Matched via {method}", best_artist, song_sim,
+                  ret_artists, ret_song, False)
+        if is_extension and song_sim < song_thresh:
+            out["extension_match"] = True
+        return out
 
     parts = []
     if not found:

@@ -41,9 +41,9 @@ logger = get_logger("fetch_controller")
 # fetcher is never silently skipped (the old hardcoded list drifted from
 # ALL_FETCHERS every time a source was added).
 _SOURCE_PRIORITY = [
-	"lrclib", "unison", "lrcmux", "lrc_red", "genius", "ytmusic", "netease",
-	"megalobiz", "kugou", "melon", "better_lyrics", "qqmusic", "kuwo",
-	"petitlyrics", "vibe", "genie", "lyricsovh", "musixmatch", "apple_music",
+	"lrclib", "unison", "lrcmux", "lrc_red", "genius", "ytmusic",
+	"kugou", "melon", "better_lyrics", "qqmusic", "kuwo",
+	"petitlyrics", "vibe", "genie", "lyricsovh", "apple_music",
 ]
 
 
@@ -60,9 +60,6 @@ _SOURCE_ORDER = _build_source_order()
 _SOURCE_BY_ID = {
 	1: "genius",
 	2: "lrclib",
-	4: "netease",
-	5: "megalobiz",
-	6: "musixmatch",
 	7: "lrcmux",
 	8: "apple_music",
 	9: "kugou",

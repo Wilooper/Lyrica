@@ -34,9 +34,6 @@ logger = get_logger("providers")
 _DEFAULT_RPM = {
     "genius": 15,
     "lrclib": 15,
-    "netease": 15,
-    "megalobiz": 15,
-    "musixmatch": 15,
     "lrcmux": 15,
     "apple_music": 20,
     "kugou": 15,
@@ -82,9 +79,6 @@ _RPM_ATTR = {
     "genius": "genius_rpm",
     "lrclib": "lrclib_rpm",
     "ytmusic": "youtube_rpm",
-    "netease": "netease_rpm",
-    "megalobiz": "megalobiz_rpm",
-    "musixmatch": "musixmatch_rpm",
     "lrcmux": "lrcmux_rpm",
     "apple_music": "apple_music_rpm",
 }

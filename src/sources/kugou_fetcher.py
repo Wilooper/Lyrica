@@ -59,7 +59,11 @@ def _xor_decrypt(data: bytes, key: bytes) -> bytes:
 
 def _decrypt_krc(content_b64: str) -> str:
     try:
-        raw = base64.b64decode(content_b64.strip())
+        cleaned = "".join(content_b64.split())
+        pad = (-len(cleaned)) % 4
+        if pad:
+            cleaned += "=" * pad
+        raw = base64.b64decode(cleaned)
         if raw[:4] == _KRC_HEADER:
             raw = raw[4:]
         raw = _xor_decrypt(raw, _KRC_XOR_KEY)
@@ -289,7 +293,15 @@ class KugouFetcher(BaseFetcher):
         if resp.status_code == 404:
             return None
 
-        content_b64 = resp.text.strip()
+        content_b64 = ""
+        try:
+            body_json = resp.json()
+            if isinstance(body_json, dict) and isinstance(body_json.get("content"), str):
+                content_b64 = body_json["content"].strip()
+        except Exception:
+            pass
+        if not content_b64:
+            content_b64 = resp.text.strip()
         if not content_b64:
             return None
 
@@ -300,8 +312,8 @@ class KugouFetcher(BaseFetcher):
 
         return build_result(
             source="kugou",
-            artist=artist,
-            title=song,
+            artist=str(cand.get("artist") or artist),
+            title=str(cand.get("title") or song),
             lyrics=plain_text,
             has_timestamps=bool(timed_lines),
             timed_lyrics=[

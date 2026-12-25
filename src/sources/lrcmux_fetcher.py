@@ -45,7 +45,6 @@ class LrcmuxFetcher(BaseFetcher):
         params: dict = {
             "artist": artist,
             "title": song,
-            "sources": "musixmatch",
             "format": "json",
         }
 

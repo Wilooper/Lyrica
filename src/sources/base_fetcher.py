@@ -38,8 +38,13 @@ def get_http_client(proxy: str | None = None) -> httpx.AsyncClient:
             except Exception:
                 keepalive = 25
                 max_conn = 100
+            import os
+            connect_t = float(os.getenv("LYRICA_HTTP_CONNECT_TIMEOUT", "10.0"))
+            read_t = float(os.getenv("LYRICA_HTTP_READ_TIMEOUT", "20.0"))
+            write_t = float(os.getenv("LYRICA_HTTP_WRITE_TIMEOUT", "10.0"))
+            pool_t = float(os.getenv("LYRICA_HTTP_POOL_TIMEOUT", "5.0"))
             kwargs: dict = {
-                "timeout": httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=3.0),
+                "timeout": httpx.Timeout(connect=connect_t, read=read_t, write=write_t, pool=pool_t),
                 "limits": httpx.Limits(max_connections=max_conn, max_keepalive_connections=keepalive, keepalive_expiry=30.0),
                 "headers": {
                     "User-Agent": (
@@ -283,8 +288,8 @@ class BaseFetcher:
             if st is not None and len(st.latencies) >= 20:
                 lats = sorted(st.latencies)
                 p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))]
-                read_t = max(1.5, min(10.0, p99 * 1.5))
-                return httpx.Timeout(connect=min(5.0, read_t), read=read_t, write=5.0, pool=3.0)
+                read_t = max(1.5, min(20.0, p99 * 1.5))
+                return httpx.Timeout(connect=min(10.0, read_t), read=read_t, write=10.0, pool=5.0)
         except Exception:
             pass
         return None

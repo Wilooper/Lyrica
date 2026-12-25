@@ -201,8 +201,13 @@ def verify_result(
 
     # Script-mismatched names cannot be compared with edit distance. The
     # matcher already bypassed similarity for that case.
-    title_score = 1.0 if match.get("script_mismatch") else float(match.get("song_match", 0.0))
-    artist_score = 1.0 if match.get("script_mismatch") else float(match.get("artist_match", 0.0))
+    if match.get("script_mismatch"):
+        title_score = 1.0
+        artist_score = 1.0
+    else:
+        raw_song_match = float(match.get("song_match", 0.0))
+        title_score = max(raw_song_match, 0.90) if match.get("extension_match") else raw_song_match
+        artist_score = float(match.get("artist_match", 0.0))
 
     weighted: list[tuple[float, float]] = [
         (_W_TITLE, title_score),

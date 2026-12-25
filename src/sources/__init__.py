@@ -38,8 +38,6 @@ def _try_import(name: str, module: str, cls: str):
 # ── Active fetchers ──────────────────────────────────────────────────────────
 _try_import("genius",         "src.sources.genius_fetcher",      "GeniusFetcher")
 _try_import("lrclib",         "src.sources.lrclib_fetcher",      "LRCLIBFetcher")
-_try_import("netease",        "src.sources.netease_fetcher",     "NetEaseFetcher")
-_try_import("megalobiz",      "src.sources.megalobiz_fetcher",   "MegalobizFetcher")
 _try_import("lrcmux",         "src.sources.lrcmux_fetcher",      "LrcmuxFetcher")
 
 # ── New standalone-service adapters (Lyrica v2 R&D) ──────────────────────────
@@ -58,14 +56,6 @@ _try_import("unison",         "src.sources.unison_fetcher",      "UnisonFetcher"
 # lyricsplus discarded: upstream (lyricsplus.prjktla.my.id) is an unreachable
 # Cloudflare Tunnel (HTTP 530). Standalone code is kept under
 # services/lyricsplus_standalone for reference but is NOT registered.
-
-# ── Musixmatch (requires a token) ────────────────────────────────────────────
-# The unauthenticated endpoint returns 401, so do not even instantiate the
-# fetcher unless the operator supplied MUSIXMATCH_TOKEN.
-if os.getenv("MUSIXMATCH_TOKEN"):
-    _try_import("musixmatch", "src.sources.musixmatch_fetcher", "MusixmatchFetcher")
-else:
-    logger.info("Musixmatch fetcher skipped (set MUSIXMATCH_TOKEN to enable)")
 
 # ── Apple Music (requires developer token) ───────────────────────────────────
 # Only loaded when APPLE_MUSIC_DEVELOPER_TOKEN or DEVELOPER_TOKEN is set.
