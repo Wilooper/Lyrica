@@ -7,9 +7,10 @@ Better Lyrics API fetcher (api.betterlyrics.org) — BaseFetcher adapter.
 from __future__ import annotations
 
 import logging
+import os
 
 from src.core.ttml import parse_ttml
-from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
+from .base_fetcher import BaseFetcher, ProviderAuthError, ProviderBadResponse, build_result
 
 logger = logging.getLogger("better_lyrics_fetcher")
 
@@ -34,11 +35,29 @@ class BetterLyricsFetcher(BaseFetcher):
         self.timeout = timeout
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
-        """Fetch lyrics for ``artist`` - ``song`` from Better Lyrics."""
+        """Fetch lyrics for ``artist`` - ``song`` from Better Lyrics.
+
+        Better Lyrics serves already-cached songs anonymously (HTTP 200), but
+        returns HTTP 401 for uncached songs unless ``X-API-Key`` is supplied via
+        ``BETTER_LYRICS_API_KEY``. When no key is configured, treat 401 as a
+        clean miss so it does not trip the provider health breaker.
+        """
         params = {"s": song, "a": artist}
+        api_key = (os.getenv("BETTER_LYRICS_API_KEY") or "").strip()
+        headers = {**_HEADERS, "X-API-Key": api_key} if api_key else _HEADERS
         logger.info("[better_lyrics_fetcher] searching: %s - %s", artist, song)
 
-        resp = await self.http_get(_LYRICS_URL, params=params, headers=_HEADERS)
+        try:
+            resp = await self.http_get(_LYRICS_URL, params=params, headers=headers)
+        except ProviderAuthError:
+            if not api_key:
+                logger.debug(
+                    "[better_lyrics_fetcher] uncached query requires BETTER_LYRICS_API_KEY: %s - %s",
+                    artist,
+                    song,
+                )
+                return None
+            raise
         if resp.status_code == 404:
             return None
 

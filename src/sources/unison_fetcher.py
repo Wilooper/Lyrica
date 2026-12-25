@@ -56,11 +56,12 @@ class UnisonFetcher(BaseFetcher):
             raise ProviderBadResponse(f"Unison invalid search JSON: {exc}") from exc
 
         if candidates:
+            total_candidates = len(candidates)
             scored: list[tuple[float, int, int, dict]] = []
             for cand in candidates:
                 # Reject any candidate whose title/artist does not actually match the request
                 # (handles same-artist wrong-song results like "Mangal Rang" for "Palat").
-                if not validate_lyrics_match(artist, song, cand, threshold=0.65).get("valid"):
+                if not validate_lyrics_match(artist, song, cand, threshold=0.65, quiet=True).get("valid"):
                     continue
                 meta_score = score_candidate(artist, song, cand)
                 dur_bucket = 1
@@ -74,6 +75,9 @@ class UnisonFetcher(BaseFetcher):
                         dur_delta = abs(c_ms - duration_ms)
                         dur_bucket = 0 if dur_delta <= DURATION_TOLERANCE_MS else 2
                 scored.append((meta_score, dur_bucket, dur_delta, cand))
+            if not scored:
+                logger.info("[unison_fetcher] 0/%d candidates matched '%s - %s'", total_candidates, artist, song)
+                return None
             # Prefer duration-compatible high-metadata-score candidates
             scored.sort(key=lambda item: (item[1] if duration_ms else 0, -item[0], item[2]))
             candidates = [item[3] for item in scored]

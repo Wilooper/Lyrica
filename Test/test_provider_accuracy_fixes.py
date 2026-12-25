@@ -107,3 +107,19 @@ def test_subtitle_prefix_does_not_falsely_match_different_words_or_songs():
 
     m = validate_lyrics_match("Arijit Singh", "Palat", {"artist": "Arijit Singh", "title": 'Mangal Rang (From "Ramayana")'})
     assert m["valid"] is False
+
+
+def test_better_lyrics_treats_anonymous_401_as_miss_and_raises_with_key(monkeypatch):
+    import pytest
+    from src.sources.base_fetcher import ProviderAuthError
+    from src.sources.better_lyrics_fetcher import BetterLyricsFetcher
+
+    fetcher = BetterLyricsFetcher()
+    monkeypatch.delenv("BETTER_LYRICS_API_KEY", raising=False)
+    with patch.object(fetcher, "http_get", new_callable=AsyncMock, side_effect=ProviderAuthError(401, "HTTP 401")):
+        assert asyncio.run(fetcher.fetch("Arijit Singh", "Palat")) is None
+
+    monkeypatch.setenv("BETTER_LYRICS_API_KEY", "test-key")
+    with patch.object(fetcher, "http_get", new_callable=AsyncMock, side_effect=ProviderAuthError(401, "HTTP 401")):
+        with pytest.raises(ProviderAuthError):
+            asyncio.run(fetcher.fetch("Arijit Singh", "Palat"))

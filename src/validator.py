@@ -231,6 +231,8 @@ def validate_lyrics_match(
     requested_song: str,
     result: dict,
     threshold: float = 0.75,
+    *,
+    quiet: bool = False,
 ) -> dict:
     """
     Returns dict:
@@ -352,8 +354,9 @@ def validate_lyrics_match(
     if not song_ok:
         parts.append(f"song score={song_sim:.2f} < {song_thresh:.2f}")
     reason = " | ".join(parts)
-    logger.warning(f"✗ Rejected '{requested_artist}-{requested_song}' vs "
-                   f"'{raw_ret_str}-{ret_song}': {reason}")
+    if not quiet:
+        logger.warning(f"✗ Rejected '{requested_artist}-{requested_song}' vs "
+                       f"'{raw_ret_str}-{ret_song}': {reason}")
     return {
         "valid":            False,
         "reason":           reason,
