@@ -172,9 +172,12 @@ def get_similarity_ratio(s1: str, s2: str) -> float:
 def _adaptive_threshold(text: str, base: float) -> float:
     """Lower threshold for short strings to avoid unfair rejections."""
     n = len(normalize_string(text))
-    if n <= 4:  return max(0.40, base - 0.35)
-    if n <= 6:  return max(0.50, base - 0.20)
-    if n <= 10: return max(0.60, base - 0.10)
+    if n <= 4:
+        return max(0.40, base - 0.35)
+    if n <= 6:
+        return max(0.50, base - 0.20)
+    if n <= 10:
+        return max(0.60, base - 0.10)
     return base
 
 

@@ -447,10 +447,10 @@ def _build_sync_phases(
 	"""Build ordered phase list for the sync-level fallback hierarchy.
 
 	Each phase is a dict with:
-	    sources    — list of source names to try
-	    word_level — whether to request word-level timing
-	    syllabus   — whether to request syllable-level timing
-	    accept     — function(result) -> bool, checks if the result matches this phase
+		sources    — list of source names to try
+		word_level — whether to request word-level timing
+		syllabus   — whether to request syllable-level timing
+		accept     — function(result) -> bool, checks if the result matches this phase
 	"""
 	phases: list[dict] = []
 	requested = requested_tier(timestamps, word_level, syllabus)

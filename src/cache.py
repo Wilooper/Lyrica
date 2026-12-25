@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any, Iterable
 from collections import OrderedDict
 import threading
 from src.config import CACHE_DIR, CACHE_TTL, REDIS_URL, RATE_LIMIT_STORAGE_URI
+from src.core.jsonx import dumps_bytes as _json_dumps_bytes, dumps_str as _json_dumps, loads as _json_loads
 from src.logger import get_logger
 
 logger = get_logger("cache")
@@ -21,8 +22,6 @@ _IS_PRODUCTION = os.getenv("LYRICA_ENV", "").lower() == "production"
 _L1_TTL = min(CACHE_TTL, 43200) if _IS_PRODUCTION else min(CACHE_TTL, 3600)
 _REDIS_SCAN_BATCH = 500
 _REDIS_KEY_PREFIX = "lyrica:lyrics:"
-
-from src.core.jsonx import dumps_bytes as _json_dumps_bytes, dumps_str as _json_dumps, loads as _json_loads
 
 
 _DISK_MAX_FILES = max(100, int(os.getenv("LYRICA_DISK_MAX_FILES", "5000")))

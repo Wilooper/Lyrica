@@ -175,7 +175,7 @@ async def _am_request(
             continue
 
         if response.status_code == 404:
-            logger.info(f"Apple Music: no lyrics found (404)")
+            logger.info("Apple Music: no lyrics found (404)")
             return None
 
         if response.status_code in (401, 403):
@@ -963,8 +963,8 @@ class AppleMusicFetcher(BaseFetcher):
                 # If word-level requested but not available, downgrade
                 if word_level and sync_level == "line":
                     logger.info(
-                        f"Apple Music: word-level not available, "
-                        f"returning line-level"
+                        "Apple Music: word-level not available, "
+                        "returning line-level"
                     )
 
                 result = build_result(
