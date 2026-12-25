@@ -111,7 +111,7 @@ async def rate_limit(request: Request, response: Response) -> None:
             dq.popleft()
         reset = int(dq[0] + _WINDOW) if dq else int(now + _WINDOW)
         if len(dq) >= _LIMIT:
-            retry = max(0, int(dq[0] + _WINDOW - now))
+            retry = max(1, int(dq[0] + _WINDOW - now))
             raise HTTPException(
                 status_code=429,
                 headers={

@@ -123,3 +123,38 @@ def test_better_lyrics_treats_anonymous_401_as_miss_and_raises_with_key(monkeypa
     with patch.object(fetcher, "http_get", new_callable=AsyncMock, side_effect=ProviderAuthError(401, "HTTP 401")):
         with pytest.raises(ProviderAuthError):
             asyncio.run(fetcher.fetch("Arijit Singh", "Palat"))
+
+
+def test_etag_response_supports_weak_if_none_match():
+    from types import SimpleNamespace
+    from src.api.lyrics import _etag_response
+
+    strong = '"abc123def456"'
+    req = SimpleNamespace(headers={"if-none-match": f"W/{strong}"})
+    resp = _etag_response(req, b'{"ok":true}', cache_label="HIT", etag=strong)
+    assert resp.status_code == 304
+
+
+def test_rate_limit_retry_after_is_at_least_one_second(monkeypatch):
+    import time
+    from collections import deque
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from src.api import deps
+
+    monkeypatch.setattr(deps, "_ENABLED", True)
+    monkeypatch.setattr(deps, "_LIMIT", 1)
+    monkeypatch.setattr(deps, "_WINDOW", 60)
+    with deps._lock:
+        deps._buckets.clear()
+        # Simulate an entry expiring in 0.2s (would previously yield Retry-After: 0).
+        deps._buckets["127.0.0.1"] = deque([time.time() - 59.8])
+    req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
+    resp = SimpleNamespace(headers={})
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(deps.rate_limit(req, resp))
+    assert exc_info.value.status_code == 429
+    assert int(exc_info.value.headers["Retry-After"]) >= 1
+    with deps._lock:
+        deps._buckets.clear()

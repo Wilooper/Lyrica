@@ -153,7 +153,14 @@ def _etag_response(
     if etag is None:
         etag = '"' + hashlib.sha256(body_bytes).hexdigest()[:32] + '"'
     inm = request.headers.get("if-none-match", "")
-    candidates = {part.strip() for part in inm.split(",") if part.strip()}
+    # RFC 9110 weak comparison: CDNs/proxies (e.g. Render edge) often convert strong
+    # ETags to weak W/"..." validators, so strip the W/ prefix when matching.
+    norm_etag = etag[2:] if etag.startswith("W/") else etag
+    candidates = {
+        (part.strip()[2:] if part.strip().startswith("W/") else part.strip())
+        for part in inm.split(",")
+        if part.strip()
+    }
     headers = {
         "ETag": etag,
         "X-Cache": cache_label,
@@ -161,7 +168,7 @@ def _etag_response(
     }
     if cache_tier:
         headers["X-Cache-Tier"] = cache_tier
-    if "*" in candidates or etag in candidates:
+    if "*" in candidates or norm_etag in candidates:
         return Response(status_code=304, headers=headers)
     return Response(content=body_bytes, media_type="application/json", headers=headers)
 
