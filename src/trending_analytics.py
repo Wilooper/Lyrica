@@ -26,9 +26,9 @@ class Country(Enum):
 
 class TrendingSong:
     """Represents a trending song with metadata"""
-    def __init__(self, 
-                 song_id: str, 
-                 title: str, 
+    def __init__(self,
+                 song_id: str,
+                 title: str,
                  artist: str,
                  rank: int,
                  plays: Optional[int] = None,
@@ -325,7 +325,7 @@ class TrendingAnalyticsEngine:
         
         # Extract trending titles and artists for comparison
         trending_info = [
-            f"{song.title} - {song.artist}" 
+            f"{song.title} - {song.artist}"
             for song in trending
         ]
         

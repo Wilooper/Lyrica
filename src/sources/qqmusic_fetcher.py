@@ -13,9 +13,8 @@ Self-contained: uses the shared pooled HTTP client, no external service layer.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
-from .base_fetcher import BaseFetcher, build_result, get_http_client, parse_lrc
+from .base_fetcher import BaseFetcher, build_result, parse_lrc
 
 logger = logging.getLogger("qqmusic_fetcher")
 

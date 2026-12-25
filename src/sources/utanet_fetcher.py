@@ -23,7 +23,6 @@ from __future__ import annotations
 import logging
 import re
 
-import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from .base_fetcher import BaseFetcher, ProviderError, build_result

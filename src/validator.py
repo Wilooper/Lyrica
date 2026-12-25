@@ -141,7 +141,8 @@ def extract_artist_song_from_result(result: dict) -> tuple:
         for a in artist:
             n = normalize_string(str(a))
             if n and n not in seen:
-                seen.add(n); artists.append(n)
+                seen.add(n)
+                artists.append(n)
     elif isinstance(artist, str):
         artists = split_artists(artist)
     else:
@@ -265,21 +266,29 @@ def validate_lyrics_match(
 
             # A: direct similarity
             if any(get_similarity_ratio(req, ret) >= artist_thresh for ret in ret_artists):
-                found  = True; method = "Direct similarity"; break
+                found = True
+                method = "Direct similarity"
+                break
 
             # B: requested artist is a substring of returned artist string
             if len(req) >= 3 and req in raw_ret_str:
-                found  = True; method = "Substring match"; break
+                found = True
+                method = "Substring match"
+                break
 
             # C: requested artist appears in the song title (feat. annotation)
             if len(req) >= 3 and req in ret_song:
-                found  = True; method = "Featured in title"; break
+                found = True
+                method = "Featured in title"
+                break
 
             # D: returned artist is a substring of the requested artist
             #    (reversed collab: "21 Savage" in "21 Savage & Post Malone")
             norm_req_full = normalize_string(requested_artist)
             if any(len(r) >= 3 and r in norm_req_full for r in ret_artists):
-                found  = True; method = "Reversed collab"; break
+                found = True
+                method = "Reversed collab"
+                break
 
             # E: extension collab — returned title is requested title + feat./remix
             #    e.g. search "Rockstar" by "Post Malone", get title
@@ -291,7 +300,9 @@ def validate_lyrics_match(
             #    unrelated (different genre/scene entirely).
             #    Extra guard: reject if best_artist == 0 (totally different names)
             if is_extension and best_artist >= 0.20:
-                found  = True; method = "Extension collab accepted"; break
+                found = True
+                method = "Extension collab accepted"
+                break
 
     # ── Decision ─────────────────────────────────────────────────────────────
     if found and song_ok:

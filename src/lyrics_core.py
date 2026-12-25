@@ -18,12 +18,12 @@ import weakref
 from src.logger import get_logger
 from src.config import ADMIN_KEY
 from src.cache import (
-    load_raw,
-    load_raw_record,
+    load_raw,  # noqa: F401
+    load_raw_record,  # noqa: F401
     load_raw_record_async,
     make_lyrics_cache_key,
     make_lyrics_duration_key,
-    save_raw,
+    save_raw,  # noqa: F401
     save_raw_async,
 )
 from src.core.negative_cache import negative_cache

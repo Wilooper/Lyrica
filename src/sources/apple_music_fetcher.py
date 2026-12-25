@@ -35,8 +35,7 @@ import os
 import random
 import re
 import unicodedata
-from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 from lxml import etree

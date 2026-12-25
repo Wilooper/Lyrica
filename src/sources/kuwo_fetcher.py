@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Any
 
-from .base_fetcher import BaseFetcher, build_result, get_http_client
+from .base_fetcher import BaseFetcher, build_result
 
 logger = logging.getLogger("kuwo_fetcher")
 

@@ -35,10 +35,8 @@ from src.config import GENIUS_TOKEN
 from src.logger import get_logger
 from .base_fetcher import (
     BaseFetcher,
-    ProviderAuthError,
     ProviderConnectError,
     ProviderError,
-    ProviderHTTPError,
     ProviderTimeout,
     build_result,
     get_http_client,

@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import re
 
-from .base_fetcher import BaseFetcher, build_result, get_http_client
+from .base_fetcher import BaseFetcher, build_result
 
 logger = logging.getLogger("vibe_fetcher")
 
