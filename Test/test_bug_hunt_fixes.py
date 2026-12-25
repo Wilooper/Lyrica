@@ -67,7 +67,10 @@ def test_melon_fetcher_returns_canonical_source_name():
 
         fetcher = utanet_fetcher.UtanetFetcher()
         fake_resp = MagicMock(status_code=200, text="<html></html>")
-        with patch.object(fetcher, "http_get", new_callable=AsyncMock, return_value=fake_resp):
+        with (
+            patch.object(utanet_fetcher, "HTMLParser", _FakeHTMLParser),
+            patch.object(fetcher, "http_get", new_callable=AsyncMock, return_value=fake_resp),
+        ):
             res = asyncio.run(fetcher.fetch("Coldplay", "Yellow"))
         assert res is not None
         assert res["source"] == "melon"

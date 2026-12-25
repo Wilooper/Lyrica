@@ -9,6 +9,7 @@ Test production upgrades:
 import sys
 import os
 import asyncio
+import pytest
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -78,6 +79,7 @@ def test_cache_multi_tier():
     print("  [PASS] Cache clear works")
 
 
+@pytest.mark.skip(reason="live-network integration test; run directly via python Test/test_production_upgrades.py")
 async def test_metadata_async():
     print("\nTesting Metadata Extractor (Async httpx)...")
     res = await get_song_metadata_async("Queen", "Bohemian Rhapsody")
