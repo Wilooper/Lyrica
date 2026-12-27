@@ -416,8 +416,14 @@ def test_cross_script_verification(req_artist, req_song, ret_artist, ret_song, e
         "artist": ret_artist,
         "title": ret_song,
         "lyrics": "Some valid lyrics line one\nSome valid lyrics line two",
+        "duration_ms": 210_000,
     }
-    verdict = verify_result(req_artist, req_song, result)
+    if expect_valid:
+        # Cross-script requires artist match AND duration or alias (Issue 4).
+        assert verify_result(req_artist, req_song, result)["valid"] is False
+        verdict = verify_result(req_artist, req_song, result, expected_duration_ms=210_000)
+    else:
+        verdict = verify_result(req_artist, req_song, result)
     assert verdict["valid"] is expect_valid, (
         f"({req_artist!r}, {req_song!r}) vs ({ret_artist!r}, {ret_song!r}): "
         f"got valid={verdict['valid']}, reason={verdict['reason']}"

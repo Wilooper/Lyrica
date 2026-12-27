@@ -27,5 +27,11 @@ def test_unverifiable_result_is_rejected(artist, title):
 
 
 def test_cross_script_title_with_matching_artist_is_accepted():
-    result = {"artist": "IU", "title": "밤편지", "lyrics": LYRICS}
-    assert verify_result("IU", "Through the Night", result)["accepted"] is True
+    result = {"artist": "IU", "title": "밤편지", "lyrics": LYRICS, "duration_ms": 253_000}
+    # Without matching duration or known alias, cross-script artist-only match is rejected (Issue 4).
+    assert verify_result("IU", "Through the Night", result)["accepted"] is False
+    # With matching duration, cross-script match is accepted.
+    assert verify_result("IU", "Through the Night", result, expected_duration_ms=253_000)["accepted"] is True
+    # With known title alias, cross-script match is accepted.
+    aliased = {**result, "aliases": ["Through the Night"]}
+    assert verify_result("IU", "Through the Night", aliased)["accepted"] is True
