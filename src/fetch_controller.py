@@ -165,6 +165,12 @@ _OPTIONAL_PARAMS = ("duration_ms", "word_level", "syllabus")
 
 def _fetcher_params(fetcher) -> frozenset:
 	"""Optional keyword parameters (by name) that ``fetcher.fetch`` accepts."""
+	if "fetch" in getattr(fetcher, "__dict__", ()):
+		try:
+			names = inspect.signature(fetcher.fetch).parameters
+			return frozenset(name for name in _OPTIONAL_PARAMS if name in names)
+		except (TypeError, ValueError):
+			return frozenset()
 	cls = type(fetcher)
 	accepted = _FETCHER_PARAMS.get(cls)
 	if accepted is None:
@@ -242,8 +248,25 @@ async def _try_fetcher(
 					from src.core.provider_index import get_provider_index
 					get_provider_index().mark_stale(identity_hash, source_name)
 			if result is None:
-				outcome = fetcher.fetch(artist, song, timestamps=timestamps, **extra)
-				result = await outcome if inspect.isawaitable(outcome) else outcome
+				if hasattr(fetcher, "fetch_outcome"):
+					po = await fetcher.fetch_outcome(artist, song, timestamps=timestamps, **extra)
+					if po.status == "error":
+						latency = time.perf_counter() - started
+						error = providers.redact(f"{po.error_type or 'ProviderError'}: {po.error}")
+						outcome_kind = "fail"
+						if po.error_type == "ProviderRateLimited":
+							outcome_kind = "limited"
+						elif po.error_type == "ProviderAuthError":
+							outcome_kind = "auth"
+						providers.record_outcome(source_name, outcome_kind, latency, error=error)
+						logger.warning("Provider %s failed for %r - %r: %s", source_name, artist, song, error)
+						if meta is not None:
+							meta["errors"].append({"provider": source_name, "error": error})
+						return None
+					result = po.data
+				else:
+					outcome = fetcher.fetch(artist, song, timestamps=timestamps, **extra)
+					result = await outcome if inspect.isawaitable(outcome) else outcome
 	except asyncio.CancelledError:
 		providers.record_aborted(source_name)
 		if not started_network:
@@ -440,6 +463,7 @@ def _build_sync_phases(
 	word_level: bool,
 	syllabus: bool,
 	timestamps: bool,
+	min_tier: str | None = None,
 ) -> list[dict]:
 	"""Build ordered phase list for the sync-level fallback hierarchy.
 
@@ -451,13 +475,21 @@ def _build_sync_phases(
 	"""
 	phases: list[dict] = []
 	requested = requested_tier(timestamps, word_level, syllabus)
+	min_rank = tier_rank(min_tier) if min_tier else 0
 
 	for kind in _tier_chain(requested):
+		if min_tier and tier_rank(kind) < min_rank:
+			continue
 		spec = _phase_spec(kind)
 		if kind == "syllable":
 			srcs = [s for s in _SYLLABLE_CAPABLE if s in source_names]
 		elif kind == "word":
 			srcs = [s for s in _WORD_CAPABLE if s in source_names]
+		elif kind == "line":
+			if min_tier and min_rank >= tier_rank("line"):
+				srcs = [s for s in source_names if s not in _PLAIN_ONLY]
+			else:
+				srcs = list(source_names)
 		elif kind == "plain":
 			# Plain-only providers first, then everyone else.
 			srcs = [s for s in source_names if s in _PLAIN_ONLY]
@@ -621,6 +653,7 @@ async def fetch_lyrics_controller(
 	syllabus: bool = False,
 	meta: dict | None = None,
 	expected_duration_ms: int | None = None,
+	min_tier: str | None = None,
 ) -> dict:
 	meta = _meta_init(meta)
 	try:
@@ -653,6 +686,7 @@ async def fetch_lyrics_controller(
 
 	requested_name = requested_tier(timestamps, word_level, syllabus)
 	requested_rank = tier_rank(requested_name)
+	effective_min_rank = max(requested_rank, tier_rank(min_tier)) if min_tier else requested_rank
 	attempted: set[str] = set()
 	overall_fallback = None
 
@@ -662,7 +696,7 @@ async def fetch_lyrics_controller(
 			for pname in source_names
 			if pname in idx_rows
 			and idx_rows[pname].get("has_song")
-			and tier_rank(idx_rows[pname].get("best_tier") or "plain") >= requested_rank
+			and tier_rank(idx_rows[pname].get("best_tier") or "plain") >= effective_min_rank
 		]
 		if routed:
 			ranked_routed = providers.rank(
@@ -712,17 +746,17 @@ async def fetch_lyrics_controller(
 		}]
 	else:
 		# Phase-based sync-level fallback
-		phases = _build_sync_phases(source_names, word_level, syllabus, timestamps)
+		phases = _build_sync_phases(source_names, word_level, syllabus, timestamps, min_tier=min_tier)
 
 	# ── Try phases in order ─────────────────────────────────────────────────
 	for phase in phases:
-		# Refuse promotions (a richer tier than requested) when quota is scarce.
-		if phase.get("tier") and tier_rank(phase["tier"]) > requested_rank and not _promotion_allowed(phase["sources"]):
-			meta["skipped"].append({"provider": ",".join(phase["sources"]), "reason": "reserved_for_richer"})
-			continue
 		# Never re-query a provider already tried in this request or negatively indexed.
 		phase = {**phase, "sources": [s for s in phase["sources"] if s not in attempted and s not in neg_skip]}
 		if not phase["sources"]:
+			continue
+		# Refuse promotions (a richer tier than requested) when quota is scarce.
+		if phase.get("tier") and tier_rank(phase["tier"]) > requested_rank and not _promotion_allowed(phase["sources"]):
+			meta["skipped"].append({"provider": ",".join(phase["sources"]), "reason": "reserved_for_richer"})
 			continue
 		result = await _try_phase(
 			phase, artist, song, phase.get("timestamps", timestamps), fast_mode, fast_timeout, meta,
@@ -744,9 +778,9 @@ async def fetch_lyrics_controller(
 		meta["outcome"] = "success"
 		return {"status": "success", "data": overall_fallback}
 
-	# Distinguish "nobody has this song" from "every provider broke" or "the
-	# only answer was a wrong song". Only a clean absence may be negative-cached.
-	if meta["skipped"] or meta["timed_out"]:
+	# Distinguish "nobody has this song" from "every provider broke", held/skipped
+	# providers, or a wrong-song rejection. Only a clean absence may be negative-cached.
+	if meta["skipped"] or meta["timed_out"] or meta["held"]:
 		meta["outcome"] = "incomplete"
 	elif meta["errors"]:
 		meta["outcome"] = "error"

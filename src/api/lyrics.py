@@ -57,15 +57,50 @@ def _default_lookup_concurrency() -> int:
 
 
 _MAX_CONCURRENT_LOOKUPS = max(1, int(os.getenv("LYRICA_MAX_CONCURRENT_LOOKUPS", str(_default_lookup_concurrency()))))
-_LOOKUP_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+_LOOKUP_QUEUE_TIMEOUT = max(0.0, float(os.getenv("LYRICA_LOOKUP_QUEUE_TIMEOUT", "2.0")))
+
+
+class _BoundedSemaphore:
+    """Async semaphore wrapper that applies a bounded queue wait in ``__aenter__``.
+
+    Both ``/v2/lyrics`` and ``/lyrics/`` acquire this semaphore via ``async with``;
+    timing out raises :class:`TimeoutError` so callers never hang indefinitely.
+    """
+
+    def __init__(self, value: int, timeout: float | None = None):
+        self._sem = asyncio.Semaphore(value)
+        self._timeout = timeout
+
+    def locked(self) -> bool:
+        return self._sem.locked()
+
+    async def acquire(self) -> bool:
+        return await self._sem.acquire()
+
+    def release(self) -> None:
+        self._sem.release()
+
+    async def __aenter__(self) -> "_BoundedSemaphore":
+        timeout = _LOOKUP_QUEUE_TIMEOUT if self._timeout is None else self._timeout
+        try:
+            await asyncio.wait_for(self._sem.acquire(), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            raise TimeoutError("Server busy, too many concurrent lookups") from exc
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self._sem.release()
+
+
+_LOOKUP_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _BoundedSemaphore]" = weakref.WeakKeyDictionary()
 _BG_TASKS: set[asyncio.Task] = set()
 
 
-def _get_lookup_semaphore() -> asyncio.Semaphore:
+def _get_lookup_semaphore() -> _BoundedSemaphore:
     loop = asyncio.get_running_loop()
     sem = _LOOKUP_SEMAPHORES.get(loop)
     if sem is None:
-        sem = asyncio.Semaphore(_MAX_CONCURRENT_LOOKUPS)
+        sem = _BoundedSemaphore(_MAX_CONCURRENT_LOOKUPS)
         _LOOKUP_SEMAPHORES[loop] = sem
     return sem
 
@@ -147,6 +182,7 @@ def _etag_response(
     cache_label: str,
     cache_tier: str | None = None,
     etag: str | None = None,
+    cache_control: str = "public, max-age=3600",
 ) -> Response:
     """Return a JSON response with precomputed ETag, X-Cache, X-Cache-Tier, and 304 support."""
     body_bytes = body.encode("utf-8") if isinstance(body, str) else body
@@ -164,7 +200,7 @@ def _etag_response(
     headers = {
         "ETag": etag,
         "X-Cache": cache_label,
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": cache_control,
     }
     if cache_tier:
         headers["X-Cache-Tier"] = cache_tier
@@ -184,6 +220,9 @@ def _load_config():
 
 
 def _tier_from_config(cfg) -> str:
+    explicit = getattr(cfg, "default_tier", None)
+    if explicit:
+        return str(explicit).strip().lower()
     ts = bool(getattr(cfg, "default_timestamps", False))
     wl = bool(getattr(cfg, "default_word", False))
     sy = bool(getattr(cfg, "default_syllabus", False))
@@ -194,6 +233,23 @@ def _tier_from_config(cfg) -> str:
     if ts:
         return "line"
     return "plain"
+
+
+def _view_source_matches(body_bytes: bytes, sequence_value: str) -> bool:
+    """Return True if a cached v2 view body's ``src`` is allowed by ``sequence_value``."""
+    try:
+        from src.core.jsonx import loads as _loads
+        from src.fetch_controller import _normalize_sequence
+
+        obj = _loads(body_bytes)
+        if not isinstance(obj, dict):
+            return False
+        src = str(obj.get("src") or "").strip().lower()
+        if not src:
+            return False
+        return src in set(_normalize_sequence(sequence_value))
+    except Exception:
+        return False
 
 
 _LYRICS_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -225,7 +281,7 @@ async def v2_lyrics(
     allow_lower: Annotated[
         DefaultOnFlag,
         Query(description="If the requested tier is unavailable, return the best lower tier instead of 404."),
-    ] = "true",
+    ] = None,
     lite: Annotated[Flag, Query(description="Compact payload (drops src/artist/title/dur).")] = None,
     fields: str | None = Query(None, description="Comma-separated response fields to keep (`v` and `tier` always stay)."),
     translate: Annotated[Flag, Query(description="Translate lyrics (needs a Groq key).")] = None,
@@ -237,6 +293,10 @@ async def v2_lyrics(
     sequence: str | None = Query(
         None, description="Provider order: comma-separated names or ids, e.g. `lrclib,netease` or `2,4`."
     ),
+    pass_param: Annotated[
+        Flag,
+        Query(alias="pass", description="Only use providers in `sequence`, with no fallback."),
+    ] = None,
     config: Annotated[Flag, Query(description="Inherit unset options from the server's `.lyrica.config`.")] = None,
     timestamps: Annotated[Flag, Query(description="Legacy v1 flag: line sync. Ignored when `tier` is set.")] = None,
     word: Annotated[Flag, Query(description="Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set.")] = None,
@@ -278,7 +338,17 @@ async def v2_lyrics(
     tier_name: str = resolved_tier
 
     lite_mode = _as_bool(lite)
-    allow_lower_tier = (allow_lower or "true") != "false"
+    if allow_lower is not None:
+        allow_lower_tier = allow_lower != "false"
+    elif cfg is not None:
+        cfg_allow = getattr(cfg, "allow_lower_tier", None)
+        allow_lower_tier = True if cfg_allow is None else bool(cfg_allow)
+    else:
+        allow_lower_tier = True
+    cfg_meta = getattr(cfg, "include_metadata", None) if cfg is not None else None
+    if cfg is not None and cfg_meta is None:
+        cfg_meta = getattr(cfg, "default_metadata", False)
+    include_metadata = bool(cfg_meta) if cfg is not None else False
     raw_fields = {part.strip() for part in (fields or "").split(",") if part.strip()}
     if raw_fields:
         if raw_fields - VALID_LEAN_FIELDS:
@@ -300,6 +370,7 @@ async def v2_lyrics(
             status_code=400,
         )
     fast_mode = _flag(fast, cfg, "default_fast")
+    do_pass = _as_bool(pass_param)
     sequence_value = _clean_sequence(_sanitize_text(sequence or "", 120))
 
     want_ts = tier_name != "plain"
@@ -315,7 +386,7 @@ async def v2_lyrics(
         song,
         timestamps=want_ts,
         mood=False,
-        metadata=False,
+        metadata=include_metadata,
         translate=do_translate,
         romanize=do_romanize,
         language=target_language,
@@ -340,7 +411,7 @@ async def v2_lyrics(
     except Exception:
         pass
 
-    view_hit = await load_view_async(view_key)
+    view_hit = None if do_pass else await load_view_async(view_key)
     if view_hit:
         from src.core.verifier import DURATION_TOLERANCE_MS
 
@@ -350,7 +421,8 @@ async def v2_lyrics(
             or not hit_dur
             or abs(int(hit_dur) - int(expected_duration_ms)) <= DURATION_TOLERANCE_MS
         )
-        if dur_ok:
+        src_ok = True if not sequence_value else _view_source_matches(body_bytes, sequence_value)
+        if dur_ok and src_ok:
             if not allow_lower_tier and tier_rank(hit_tier) < tier_rank(tier_name):
                 return JSONResponse({"err": "tier_unavailable", "tier": hit_tier}, status_code=404)
             if is_stale:
@@ -397,29 +469,47 @@ async def v2_lyrics(
                     t.add_done_callback(_BG_TASKS.discard)
                 except RuntimeError:
                     pass
+            hit_cc = "public, max-age=60" if tier_rank(hit_tier) < tier_rank(tier_name) else "public, max-age=3600"
             return _etag_response(
                 request,
                 body_bytes,
                 cache_label="STALE" if is_stale else "HIT",
                 cache_tier=hit_tier,
                 etag=hit_etag,
+                cache_control=hit_cc,
             )
 
     lookup_sem = _get_lookup_semaphore()
-    if lookup_sem.locked():
+    acquired = False
+    try:
+        if isinstance(lookup_sem, _BoundedSemaphore):
+            await lookup_sem.__aenter__()
+            acquired = True
+        elif isinstance(lookup_sem, asyncio.Semaphore):
+            try:
+                await asyncio.wait_for(lookup_sem.acquire(), timeout=_LOOKUP_QUEUE_TIMEOUT)
+                acquired = True
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError("Server busy, too many concurrent lookups") from exc
+        else:
+            if lookup_sem.locked():
+                raise TimeoutError("Server busy, too many concurrent lookups")
+            await lookup_sem.__aenter__()
+            acquired = True
+    except TimeoutError:
         return JSONResponse(
             {"err": "busy", "status": "error", "error": {"message": "Server busy, too many concurrent lookups"}},
             status_code=503,
             headers={"Retry-After": "5"},
         )
 
-    async with lookup_sem:
+    try:
         try:
             raw_result, _raw_tier, _raw_key, raw_meta = await _get_raw_lyrics_async(
                 artist,
                 song,
                 timestamps=want_ts,
-                pass_param=False,
+                pass_param=do_pass,
                 sequence=sequence_value,
                 fast_mode=fast_mode,
                 fast_timeout=20,
@@ -467,19 +557,51 @@ async def v2_lyrics(
                 logger.error("v2 AI processing failed for %r - %r: %s", artist, song, exc)
                 return JSONResponse({"err": "ai_failed"}, status_code=502)
 
+        metadata_obj = None
+        if include_metadata:
+            try:
+                from src.metadata_extractor import format_metadata, get_song_metadata_async
+
+                meta_res = await get_song_metadata_async(artist, song)
+                if isinstance(meta_res, dict) and meta_res.get("success"):
+                    metadata_obj = format_metadata(meta_res.get("metadata", {}))
+            except Exception as exc:
+                logger.warning("v2 metadata fetch failed for %r - %r: %s", artist, song, exc)
+    finally:
+        if acquired:
+            lookup_sem.release()
+
     payload = to_lean(derived, effective_tier, lite=lite_mode, fields=fields_set)
     if translated and (not fields_set or "tr" in fields_set):
         payload["tr"] = translated
     if romanized and (not fields_set or "rom" in fields_set):
         payload["rom"] = romanized
+    if metadata_obj is not None and not fields_set:
+        payload["metadata"] = metadata_obj
 
     body_bytes = _json_bytes(payload)
-    if _view_is_cacheable(tier_name, actual, raw_meta):
+    ai_missing = (do_translate and not translated) or (do_romanize and not romanized)
+    is_lower_tier = tier_rank(effective_tier) < tier_rank(tier_name)
+    is_incomplete = (
+        raw_meta.get("outcome") in ("incomplete", "error")
+        or bool(
+            raw_meta.get("errors")
+            or raw_meta.get("skipped")
+            or raw_meta.get("timed_out")
+            or raw_meta.get("held")
+        )
+    )
+    if not do_pass and not is_incomplete and not ai_missing and _view_is_cacheable(tier_name, actual, raw_meta):
         try:
-            ai_missing = (do_translate and not translated) or (do_romanize and not romanized)
-            if not ai_missing:
-                await save_view_async(view_key, payload, body_bytes)
+            await save_view_async(view_key, payload, body_bytes)
         except Exception as exc:
             logger.warning("v2 view cache save failed: %s", exc)
 
-    return _etag_response(request, body_bytes, cache_label="MISS", cache_tier=effective_tier)
+    if is_incomplete or ai_missing:
+        cc = "no-store"
+    elif is_lower_tier:
+        cc = "public, max-age=60"
+    else:
+        cc = "public, max-age=3600"
+
+    return _etag_response(request, body_bytes, cache_label="MISS", cache_tier=effective_tier, cache_control=cc)

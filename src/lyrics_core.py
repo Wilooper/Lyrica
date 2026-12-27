@@ -192,10 +192,17 @@ def _negative_hit(raw_key: str, scopes) -> bool:
 def _miss_is_definitive(meta: dict) -> bool:
     """True only if every provider that was tried gave a clean answer.
 
-    Errors, quota/breaker skips, and fast-mode timeouts are transient; caching
-    them as "this tier is unavailable" would block retries for an hour.
+    Errors, quota/breaker skips, held/disabled providers, wrong-song rejections,
+    and fast-mode timeouts are transient or incomplete; caching them as
+    "this tier is unavailable" / "not found" would block retries for an hour.
     """
-    return not (meta.get("errors") or meta.get("skipped") or meta.get("timed_out"))
+    return not (
+        meta.get("errors")
+        or meta.get("skipped")
+        or meta.get("timed_out")
+        or meta.get("held")
+        or meta.get("rejected")
+    )
 
 
 # How long a tier upgrade may search before the cached lower tier is returned.
@@ -222,7 +229,7 @@ def _duration_matches(record: dict | None, expected_duration_ms: int | None) -> 
 
 
 def _source_matches(record: dict | None, sequence, pass_param: bool) -> bool:
-    if not pass_param or not sequence or not record:
+    if not sequence or not record:
         return True
     src = (record.get("source") or "").strip().lower()
     if not src:
@@ -298,6 +305,7 @@ def _trigger_background_upgrade(
                             word_level=word_level,
                             syllabus=syllabus,
                             meta=meta,
+                            min_tier=wanted,
                         ),
                         timeout=60,
                     )
@@ -393,6 +401,9 @@ async def _get_raw_lyrics_async(
             return None, None, target_key, {"outcome": "not_found"}
 
         meta: dict = {}
+        fetch_kwargs = {}
+        if lower_tier_fallback:
+            fetch_kwargs["min_tier"] = wanted
         try:
             result = await asyncio.wait_for(
                 fetch_lyrics_controller(
@@ -407,6 +418,7 @@ async def _get_raw_lyrics_async(
                     syllabus=syllabus,
                     meta=meta,
                     expected_duration_ms=expected_duration_ms,
+                    **fetch_kwargs,
                 ),
                 timeout=_UPGRADE_TIMEOUT if lower_tier_fallback else 60,
             )
@@ -429,7 +441,7 @@ async def _get_raw_lyrics_async(
             existing_pair = await load_raw_record_async(save_key)
             existing = existing_pair[0] if (existing_pair and not existing_pair[1]) else None
             if existing and tier_rank(existing.get("tier")) >= tier_rank(detected):
-                if not pass_param or _source_matches(existing, sequence, pass_param):
+                if _source_matches(existing, sequence, pass_param):
                     result, detected = existing["result"], existing.get("tier") or "plain"
             else:
                 try:
@@ -445,7 +457,14 @@ async def _get_raw_lyrics_async(
                 await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
             return result, detected, save_key, meta
 
-        if meta.get("outcome") == "not_found" and not lower_tier_fallback:
+        if (
+            meta.get("outcome") == "not_found"
+            and not lower_tier_fallback
+            and not pass_param
+            and not sequence
+            and bool(meta.get("not_found"))
+            and _miss_is_definitive(meta)
+        ):
             await asyncio.to_thread(negative_cache.set, _negative_key(target_key, neg_write_scope), "not_found")
         elif meta.get("outcome") == "error":
             logger.warning(

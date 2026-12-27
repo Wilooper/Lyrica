@@ -516,7 +516,9 @@ def test_v2_lean_payload_and_tier_guard(client, registry):
         "source": "fake", "artist": plain_artist, "title": plain_song, "lyrics": "a\nb",
     }}
     save_raw(make_lyrics_cache_key(plain_artist, plain_song), plain, "plain")
-    registry["fake"] = _FakeFetcher(None)
+    fake = _FakeFetcher(None)
+    fake.tiers = ("word", "line", "plain")
+    registry["fake"] = fake
     blocked = client.get(
         f"/v2/lyrics?artist={plain_artist}&song={plain_song}&tier=word&allow_lower=false"
     )
