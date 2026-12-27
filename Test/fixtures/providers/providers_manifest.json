@@ -6,7 +6,8 @@
   },
   "providers": {
     "lrclib": {
-      "origin": "hand-made",
+      "origin": "captured",
+      "raw_fixture": "raw/lrclib_get.json",
       "tiers": ["word", "line", "plain"],
       "expected": {
         "title": "Yellow",
@@ -138,7 +139,8 @@
       }
     },
     "lyricsovh": {
-      "origin": "hand-made",
+      "origin": "captured",
+      "raw_fixture": "raw/lyricsovh_get.json",
       "tiers": ["plain"],
       "expected": {
         "title": "Yellow",
