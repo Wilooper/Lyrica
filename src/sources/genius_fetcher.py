@@ -35,10 +35,12 @@ from src.config import GENIUS_TOKEN
 from src.logger import get_logger
 from .base_fetcher import (
     BaseFetcher,
+    ProviderBadResponse,
     ProviderConnectError,
     ProviderError,
     ProviderTimeout,
     build_result,
+    looks_like_html_garbage,
 )
 
 logger = get_logger("genius_fetcher")
@@ -399,24 +401,25 @@ class GeniusFetcher(BaseFetcher):
         Public unauthenticated search via https://genius.com/api/search/multi.
         Used as primary/fallback when GENIUS_TOKEN is not configured.
         """
+        resp = await self.http_get(
+            "https://genius.com/api/search/multi",
+            params={"q": f"{song} {artist}"},
+            headers=_browser_headers(),
+            allow_404=True,
+        )
+        if resp.status_code != 200:
+            logger.warning(f"Genius public search returned {resp.status_code}")
+            return []
+        if looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("Genius public search returned HTML error page instead of JSON")
         try:
-            resp = await self.http_get(
-                "https://genius.com/api/search/multi",
-                params={"q": f"{song} {artist}"},
-                headers=_browser_headers(),
-                allow_404=True,
-            )
-            if resp.status_code != 200:
-                logger.warning(f"Genius public search returned {resp.status_code}")
-                return []
             sections = resp.json().get("response", {}).get("sections", [])
-            for s in sections:
-                if s.get("type") == "song":
-                    return s.get("hits", [])
-            return []
-        except Exception as e:
-            logger.warning(f"Genius public search failed: {e}")
-            return []
+        except Exception as exc:
+            raise ProviderBadResponse(f"Genius public search invalid JSON: {exc}") from exc
+        for s in sections:
+            if s.get("type") == "song":
+                return s.get("hits", [])
+        return []
 
     def _find_best_match(self, hits: list, artist: str, song: str) -> dict | None:
         """Find the best matching song from Genius search hits."""

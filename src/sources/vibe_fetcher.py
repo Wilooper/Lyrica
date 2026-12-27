@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import re
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("vibe_fetcher")
 
@@ -71,6 +71,10 @@ class VibeFetcher(BaseFetcher):
         ids = _tag_text(resp.text, "trackId")
         titles = _tag_text(resp.text, "trackTitle")
         artists = _tag_text(resp.text, "artistName")
+        if not ids and looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("VIBE returned HTML error page instead of XML search results")
+        if not ids and resp.text.strip().startswith("{"):
+            raise ProviderBadResponse("VIBE returned unexpected JSON instead of XML search results")
         return [
             {"id": tid, "title": titles[i] if i < len(titles) else "", "artist": artists[i] if i < len(artists) else ""}
             for i, tid in enumerate(ids)
