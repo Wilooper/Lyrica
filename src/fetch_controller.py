@@ -320,7 +320,8 @@ async def _try_fetcher(
 	verdict = verify_result(artist, song, result, expected_duration_ms=expected_duration_ms)
 	if not verdict.get("accepted"):
 		providers.record_rejected(source_name, str(verdict.get("reason", "invalid")))
-		if identity_hash:
+		# Do not negatively index a duration mismatch: the provider has the song (a different cut).
+		if identity_hash and not verdict.get("duration_mismatch"):
 			from src.core.provider_index import get_provider_index
 			get_provider_index().record(identity_hash, source_name, False, latency_ms=latency * 1000)
 		logger.warning(
@@ -482,18 +483,20 @@ def _build_sync_phases(
 			continue
 		spec = _phase_spec(kind)
 		if kind == "syllable":
-			srcs = [s for s in _SYLLABLE_CAPABLE if s in source_names]
+			srcs = _providers_with_tier(("syllable",), _SYLLABLE_PREFERRED)
+			srcs = [s for s in srcs if s in source_names]
 		elif kind == "word":
-			srcs = [s for s in _WORD_CAPABLE if s in source_names]
+			srcs = _providers_with_tier(("word", "syllable"), _WORD_PREFERRED)
+			srcs = [s for s in srcs if s in source_names]
 		elif kind == "line":
 			if min_tier and min_rank >= tier_rank("line"):
-				srcs = [s for s in source_names if s not in _PLAIN_ONLY]
+				srcs = [s for s in source_names if s in ALL_FETCHERS and fetcher_tiers(ALL_FETCHERS[s]) != ("plain",)]
 			else:
 				srcs = list(source_names)
 		elif kind == "plain":
 			# Plain-only providers first, then everyone else.
-			srcs = [s for s in source_names if s in _PLAIN_ONLY]
-			srcs += [s for s in source_names if s not in _PLAIN_ONLY]
+			srcs = [s for s in source_names if s in ALL_FETCHERS and fetcher_tiers(ALL_FETCHERS[s]) == ("plain",)]
+			srcs += [s for s in source_names if s not in srcs]
 		else:
 			srcs = list(source_names)
 		if not srcs:

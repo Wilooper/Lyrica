@@ -673,12 +673,17 @@ def _ensure_disk_loaded() -> None:
     saved = load_all_disk()
     suspect_names: list[str] = []
     for name, data in saved.items():
-        if isinstance(data, dict):
-            st = get_state(name)
-            with st.lock:
-                st._apply_persisted_locked(data)
-                if st.state == "suspect":
-                    suspect_names.append(name)
+        if not isinstance(data, dict):
+            continue
+        # Never clobber an active in-memory state machine with a stale disk snapshot.
+        with _STATES_LOCK:
+            if name in _STATES:
+                continue
+        st = get_state(name)
+        with st.lock:
+            st._apply_persisted_locked(data)
+            if st.state == "suspect":
+                suspect_names.append(name)
     for name in suspect_names:
         _trigger_suspect_probes(name)
 
