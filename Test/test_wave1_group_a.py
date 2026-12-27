@@ -18,10 +18,8 @@ from src.sources import ALL_FETCHERS
 from src.sources.base_fetcher import (
     BaseFetcher,
     ProviderBadResponse,
-    ProviderConnectError,
     ProviderHTTPError,
     ProviderOutcome,
-    ProviderTimeout,
 )
 from src.sources.better_lyrics_fetcher import BetterLyricsFetcher
 from src.sources.lrcmux_fetcher import LrcmuxFetcher

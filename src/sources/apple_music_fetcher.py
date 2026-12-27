@@ -46,7 +46,6 @@ from src.config import (
     APPLE_LYRICS_SCRIPT,
 )
 from src.logger import get_logger
-from src.proxy_manager import get_proxy_manager
 from .base_fetcher import (
     BaseFetcher,
     ProviderAuthError,
