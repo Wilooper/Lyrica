@@ -129,6 +129,47 @@ def split_artists(artist_str: str) -> list:
     return result
 
 
+_CREDIT_KEYS = (
+    "composer", "composers", "music", "credits", "credited_artists",
+    "album_artist", "albumArtist", "singer", "performer",
+)
+_FILM_TITLE_RE = re.compile(r'(?:^|\s|\(|\[|[-–—])\s*from\s+["\']?\S+', re.IGNORECASE)
+_FILM_TAIL_RE = re.compile(r'\s*(?:[\(\[]\s*from\s+[^\)\]]+[\)\]]|[-–—]\s*from\s+.+|\bfrom\s+["\']?[^"\']+["\']?)\s*$', re.IGNORECASE)
+
+
+def _extract_credit_artists(result: dict) -> list[str]:
+    """Return deduplicated normalized names from composer/credit fields."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for key in _CREDIT_KEYS:
+        val = result.get(key)
+        if not val:
+            continue
+        items = val if isinstance(val, (list, tuple)) else [val]
+        for item in items:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "")
+            else:
+                name = str(item)
+            for part in split_artists(name):
+                if part and part not in seen:
+                    seen.add(part)
+                    out.append(part)
+    return out
+
+
+def _is_film_title(raw_title: str) -> bool:
+    return bool(raw_title and _FILM_TITLE_RE.search(raw_title))
+
+
+def _exact_film_base_match(requested_song: str, raw_returned_title: str) -> bool:
+    """True if ``raw_returned_title`` stripped of its ``(From "...")`` suffix equals ``requested_song``."""
+    base = _FILM_TAIL_RE.sub("", raw_returned_title or "").strip()
+    if not base:
+        return False
+    return normalize_string(base) == normalize_string(requested_song)
+
+
 def extract_artist_song_from_result(result: dict) -> tuple:
     """Return (list[str], str) — normalised artist names and song title."""
     artist = (result.get("artist") or result.get("artists") or
@@ -414,28 +455,30 @@ def validate_lyrics_match(
                 )
             return _reject(f"Missing distinctive title word: {missing_word}", ret_artists, ret_song)
 
-    # ── Artist check ─────────────────────────────────────────────────────────
+    # ── Artist check (all credited artists & composers) ──────────────────────
+    credit_artists = _extract_credit_artists(result)
+    all_ret_artists = list(dict.fromkeys([*ret_artists, *credit_artists]))
     best_artist = 0.0
     found       = False
     method      = "None"
-    raw_ret_str = " ".join(ret_artists)
+    raw_ret_str = " ".join(all_ret_artists)
 
-    if not ret_artists:
+    if not all_ret_artists:
         # No artist metadata → song similarity alone decides
         found  = True
         method = "No artist metadata — song-only"
     else:
         for req in req_artists:
-            for ret in ret_artists:
+            for ret in all_ret_artists:
                 best_artist = max(best_artist, get_similarity_ratio(req, ret))
 
             # A: direct similarity
-            if any(get_similarity_ratio(req, ret) >= artist_thresh for ret in ret_artists):
+            if any(get_similarity_ratio(req, ret) >= artist_thresh for ret in all_ret_artists):
                 found = True
                 method = "Direct similarity"
                 break
 
-            # B: requested artist is a substring of returned artist string
+            # B: requested artist is a substring of returned artist/credit string
             if len(req) >= 3 and req in raw_ret_str:
                 found = True
                 method = "Substring match"
@@ -448,10 +491,10 @@ def validate_lyrics_match(
                 method = "Featured in title"
                 break
 
-            # D: returned artist is a substring of the requested artist
+            # D: returned artist/credit is a substring of the requested artist
             #    (reversed collab: "21 Savage" in "21 Savage & Post Malone")
             norm_req_full = normalize_string(requested_artist)
-            if any(len(r) >= 3 and r in norm_req_full for r in ret_artists):
+            if any(len(r) >= 3 and r in norm_req_full for r in all_ret_artists):
                 found = True
                 method = "Reversed collab"
                 break
@@ -459,12 +502,6 @@ def validate_lyrics_match(
             # E: extension collab — returned title is requested title + feat./remix
             #    e.g. search "Rockstar" by "Post Malone", get title
             #    "Rockstar (feat. 21 Savage)" attributed to "21 Savage" only.
-            #    Accept IF: the title is genuinely an extension (prefix check)
-            #    AND the artist score is above a minimum plausibility threshold.
-            #    We use 0.20 minimum — this passes "post malone"↔"21 savage" (0.30)
-            #    but must also check that the artist fields aren't completely
-            #    unrelated (different genre/scene entirely).
-            #    Extra guard: reject if best_artist == 0 (totally different names)
             if is_known_ext and best_artist >= 0.20:
                 found = True
                 method = "Extension collab accepted"
@@ -497,6 +534,12 @@ def validate_lyrics_match(
         "returned_artists": ret_artists,
         "returned_song":    ret_song,
         "script_mismatch":  False,
+        "film_duration_fallback": (
+            not found
+            and song_ok
+            and _is_film_title(raw_ret_song)
+            and _exact_film_base_match(requested_song, raw_ret_song)
+        ),
     }
 
 

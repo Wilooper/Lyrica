@@ -111,6 +111,36 @@ def test_slash_separated_bilingual_title_matches_97():
     assert v_wrong["accepted"] is False
 
 
+def test_film_song_composer_credit_and_duration_fallback_37():
+    # #37: Composer credit ("Pritam") matches even when singer is "Arijit Singh"
+    credited = {
+        "source": "lrcmux",
+        "artist": "Arijit Singh",
+        "composer": "Pritam",
+        "title": 'Ilahi (From "Yeh Jawaani Hai Deewani")',
+        "lyrics": "Shaam ki tarah dhal jaaye\nAankhon mein tera nasha chhaye",
+    }
+    v_cred = verify_result("Pritam", "Ilahi", credited)
+    assert v_cred["accepted"] is True
+
+    # Without composer credit, exact film base title + matching duration -> accepted
+    no_credit_dur = {
+        "source": "lrcmux",
+        "artist": "Arijit Singh",
+        "title": 'Ilahi (From "Yeh Jawaani Hai Deewani")',
+        "duration": 229,
+        "lyrics": "Shaam ki tarah dhal jaaye\nAankhon mein tera nasha chhaye",
+    }
+    v_dur = verify_result("Pritam", "Ilahi", no_credit_dur, expected_duration_ms=229_000)
+    assert v_dur["accepted"] is True
+
+    # Wrong-artist case: no credit match AND missing or mismatched duration -> rejected
+    v_no_dur = verify_result("Wrong Artist", "Ilahi", no_credit_dur)
+    assert v_no_dur["accepted"] is False
+    v_bad_dur = verify_result("Wrong Artist", "Ilahi", no_credit_dur, expected_duration_ms=150_000)
+    assert v_bad_dur["accepted"] is False
+
+
 def test_requested_remix_is_still_allowed():
     res = {
         "source": "lrclib",

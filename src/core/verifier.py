@@ -269,14 +269,26 @@ def verify_result(
     if duration_fail and duration_fail not in reasons:
         reasons.append(duration_fail)
 
+    # Film songs without a credit match may pass ONLY with exact base title AND matching duration.
+    film_dur_ok = (
+        not match.get("valid")
+        and bool(match.get("film_duration_fallback"))
+        and duration is not None
+        and duration > 0.0
+        and not duration_fail
+    )
+
     accepted = (
-        bool(match.get("valid"))
+        (bool(match.get("valid")) or film_dur_ok)
         and not unverified_metadata
         and not cross_script_fail
         and content > 0.0
-        and confidence >= MIN_CONFIDENCE
+        and (film_dur_ok or confidence >= MIN_CONFIDENCE)
         and not duration_fail
     )
+    if film_dur_ok and accepted:
+        reasons = [r for r in reasons if r != match.get("reason")]
+        reasons.insert(0, "film song exact title + matching duration")
 
     if accepted and confidence < ACCEPT_CONFIDENCE:
         logger.info(
