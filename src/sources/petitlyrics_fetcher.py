@@ -15,7 +15,7 @@ import html
 import logging
 import re
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("petitlyrics_fetcher")
 
@@ -66,6 +66,8 @@ class PetitLyricsFetcher(BaseFetcher):
             plain = "\n".join(ln.strip() for ln in text.split("\n") if ln.strip()).strip()
             if not plain:
                 continue
+            if looks_like_html_garbage(plain):
+                raise ProviderBadResponse("PetitLyrics returned HTML garbage instead of lyrics")
             return build_result(
                 source="petitlyrics", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics=plain, has_timestamps=False,

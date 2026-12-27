@@ -6,6 +6,7 @@ never raise into request handlers.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import threading
@@ -116,6 +117,14 @@ def save_provider_state_redis(name: str, state_dict: dict[str, Any], window: lis
         logger.debug("Redis save_provider_state failed for %s: %s", name, exc)
 
 
+def _decode_str(value: Any) -> str:
+    return value.decode("utf-8", errors="replace") if isinstance(value, (bytes, bytearray)) else str(value)
+
+
+def _decode_hash(raw: dict[Any, Any]) -> dict[str, str]:
+    return {_decode_str(k): _decode_str(v) for k, v in raw.items()}
+
+
 def load_provider_state_redis(name: str) -> Optional[dict[str, Any]]:
     cli = _redis()
     if cli is None:
@@ -129,7 +138,11 @@ def load_provider_state_redis(name: str) -> Optional[dict[str, Any]]:
         win = cli.lrange(wkey, 0, 19) or []
         lkey = f"{_PROV_PREFIX}{name}:limits"
         limits = cli.hgetall(lkey) or {}
-        return {"state": raw, "window": list(reversed(win)), "limits": limits}
+        return {
+            "state": _decode_hash(raw),
+            "window": [_decode_str(item) for item in reversed(win)],
+            "limits": _decode_hash(limits),
+        }
     except Exception as exc:
         logger.debug("Redis load_provider_state failed for %s: %s", name, exc)
         return None
@@ -252,3 +265,46 @@ def load_all_disk() -> dict[str, dict[str, Any]]:
     except Exception as exc:
         logger.debug("Disk provider_state load failed: %s", exc)
         return {}
+
+
+# ── Async wrappers (keep blocking Redis & disk I/O off the event loop) ──────
+
+async def aredis_try_acquire_bucket(name: str, capacity: float, cost: int = 1) -> Optional[tuple[bool, float]]:
+    return await asyncio.to_thread(redis_try_acquire_bucket, name, capacity, cost)
+
+
+async def aredis_refund_token(name: str, capacity: float, cost: int = 1) -> None:
+    await asyncio.to_thread(redis_refund_token, name, capacity, cost)
+
+
+async def asave_provider_state_redis(
+    name: str,
+    state_dict: dict[str, Any],
+    window: list[str],
+    limits_dict: dict[str, Any],
+) -> None:
+    await asyncio.to_thread(save_provider_state_redis, name, state_dict, window, limits_dict)
+
+
+async def aload_provider_state_redis(name: str) -> Optional[dict[str, Any]]:
+    return await asyncio.to_thread(load_provider_state_redis, name)
+
+
+async def aacquire_probe_lock(name: str, ttl: int = 60, token: Optional[str] = None) -> bool:
+    return await asyncio.to_thread(acquire_probe_lock, name, ttl, token)
+
+
+async def arelease_probe_lock(name: str, token: Optional[str] = None) -> None:
+    await asyncio.to_thread(release_probe_lock, name, token)
+
+
+async def aswrr_next_redis(tier: str, weights: dict[str, float]) -> Optional[str]:
+    return await asyncio.to_thread(swrr_next_redis, tier, weights)
+
+
+async def asave_all_disk(all_states: dict[str, dict[str, Any]]) -> None:
+    await asyncio.to_thread(save_all_disk, all_states)
+
+
+async def aload_all_disk() -> dict[str, dict[str, Any]]:
+    return await asyncio.to_thread(load_all_disk)

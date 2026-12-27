@@ -43,6 +43,7 @@ class LyricsOvhFetcher(BaseFetcher):
             return build_result(
                 source="lyricsovh", artist=artist, title=song,
                 lyrics=text, has_timestamps=False, strategy="direct",
+                metadata_echoed=True, unverified_metadata=True,
             )
 
         suf = _SUGGEST_URL.format(query=quote(f"{song} {artist}", safe=""))

@@ -25,7 +25,7 @@ import re
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
-from .base_fetcher import BaseFetcher, ProviderError, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, ProviderError, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("utanet_fetcher")
 
@@ -179,6 +179,8 @@ class UtanetFetcher(BaseFetcher):
         plain_text = "\n".join(lines)
         if not plain_text:
             return None
+        if looks_like_html_garbage(plain_text):
+            raise ProviderBadResponse("Melon returned HTML garbage instead of lyrics")
 
         return build_result(
             source="melon",

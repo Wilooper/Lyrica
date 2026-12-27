@@ -100,6 +100,12 @@ class LrcmuxFetcher(BaseFetcher):
 
         track_info = data.get("track") or {}
         meta = data.get("meta") or {}
+        metadata_echoed = not bool(track_info.get("artist")) or not bool(track_info.get("title"))
+
+        extra: dict = {}
+        if metadata_echoed:
+            extra["metadata_echoed"] = True
+            extra["unverified_metadata"] = True
 
         result = build_result(
             source="lrcmux",
@@ -112,6 +118,7 @@ class LrcmuxFetcher(BaseFetcher):
             duration=track_info.get("duration"),
             isrc=track_info.get("isrc"),
             sync_level=meta.get("level"),
+            **extra,
         )
 
         logger.info(

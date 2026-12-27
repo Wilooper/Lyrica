@@ -39,7 +39,6 @@ from .base_fetcher import (
     ProviderError,
     ProviderTimeout,
     build_result,
-    get_http_client,
 )
 
 logger = get_logger("genius_fetcher")
@@ -315,7 +314,6 @@ class GeniusFetcher(BaseFetcher):
     async def fetch(self, artist: str, song: str, timestamps: bool = False):
         logger.info(f"Genius: searching '{artist} - {song}'")
 
-        client = get_http_client()
         hits = []
         headers_api: dict[str, str] = {}
 
@@ -327,11 +325,11 @@ class GeniusFetcher(BaseFetcher):
                     "User-Agent": "Lyrica/1.5 (https://github.com/Wilooper/Lyrica)",
                 }
                 try:
-                    search_resp = await client.get(
+                    search_resp = await self.http_get(
                         f"{_API_BASE}/search",
                         params={"q": f"{song} {artist}"},
                         headers=headers_api,
-                        timeout=_TIMEOUT,
+                        allow_404=True,
                     )
                     if search_resp.status_code == 200:
                         hits = search_resp.json().get("response", {}).get("hits", [])
@@ -343,7 +341,7 @@ class GeniusFetcher(BaseFetcher):
             # ── Step 2: Public search fallback if no token or 0 hits ──────
             if not hits:
                 logger.info("Genius: querying public search endpoint")
-                hits = await self._public_search(client, artist, song)
+                hits = await self._public_search(None, artist, song)
 
             song_hit = self._find_best_match(hits, artist, song)
 
@@ -360,11 +358,11 @@ class GeniusFetcher(BaseFetcher):
                 return None
 
             # ── Step 2: Try scraping the lyrics page ──────────────────────
-            lyrics = await self._scrape_lyrics_page(client, page_url, artist, song)
+            lyrics = await self._scrape_lyrics_page(None, page_url, artist, song)
 
             # ── Step 3: If scraping failed, try the /songs/{id} endpoint for plain text ──
             if not lyrics and song_id and headers_api:
-                lyrics = await self._try_songs_endpoint(client, song_id, headers_api)
+                lyrics = await self._try_songs_endpoint(None, song_id, headers_api)
 
             if not lyrics:
                 logger.info(f"Genius: could not extract lyrics for '{artist} - {song}'")
@@ -396,17 +394,17 @@ class GeniusFetcher(BaseFetcher):
             logger.error(f"Genius error: {e}")
             raise ProviderError(f"Genius error: {e}") from e
 
-    async def _public_search(self, client: httpx.AsyncClient, artist: str, song: str) -> list:
+    async def _public_search(self, client: httpx.AsyncClient | None, artist: str, song: str) -> list:
         """
         Public unauthenticated search via https://genius.com/api/search/multi.
         Used as primary/fallback when GENIUS_TOKEN is not configured.
         """
         try:
-            resp = await client.get(
+            resp = await self.http_get(
                 "https://genius.com/api/search/multi",
                 params={"q": f"{song} {artist}"},
                 headers=_browser_headers(),
-                timeout=_TIMEOUT,
+                allow_404=True,
             )
             if resp.status_code != 200:
                 logger.warning(f"Genius public search returned {resp.status_code}")
@@ -485,7 +483,7 @@ class GeniusFetcher(BaseFetcher):
         return None
 
     async def _try_songs_endpoint(
-        self, client: httpx.AsyncClient, song_id: int, headers_api: dict
+        self, client: httpx.AsyncClient | None, song_id: int, headers_api: dict
     ) -> str | None:
         """
         Try the /songs/{id} endpoint with ?text_format=plain.
@@ -493,11 +491,11 @@ class GeniusFetcher(BaseFetcher):
         This is not officially documented but works for some songs.
         """
         try:
-            resp = await client.get(
+            resp = await self.http_get(
                 f"{_API_BASE}/songs/{song_id}",
                 params={"text_format": "plain"},
                 headers=headers_api,
-                timeout=_TIMEOUT,
+                allow_404=True,
             )
             if resp.status_code != 200:
                 return None

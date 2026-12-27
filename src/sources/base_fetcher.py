@@ -1,6 +1,8 @@
 import httpx
 import asyncio
+import inspect
 import logging
+import os
 import re
 import threading
 import weakref
@@ -273,6 +275,41 @@ class ProviderBadResponse(ProviderError):
     """Unparseable or schema-broken response from an upstream provider."""
 
 
+_HTML_DOC_RE = re.compile(
+    r"^\s*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<!--.*?-->\s*<(?:!doctype|html)\b)",
+    re.IGNORECASE | re.DOTALL,
+)
+_HTML_TAGS_RE = re.compile(
+    r"<\s*/?\s*(?:html|head|body|script|style|title|meta|link|div|span|form|iframe|noscript)\b[^>]*>",
+    re.IGNORECASE,
+)
+
+
+def looks_like_html_garbage(text: str) -> bool:
+    """Return True if *text* looks like an HTML error/challenge page instead of lyrics."""
+    if not text or not isinstance(text, str):
+        return False
+    sample = text.lstrip()[:4096]
+    if _HTML_DOC_RE.match(sample):
+        return True
+    if len(_HTML_TAGS_RE.findall(sample)) >= 3:
+        return True
+    return False
+
+
+def _parse_timeout_env(env_key: str) -> float | None:
+    raw = os.getenv(env_key)
+    if not raw:
+        return None
+    try:
+        val = float(raw.strip())
+        if val > 0:
+            return val
+    except ValueError:
+        pass
+    return None
+
+
 def _parse_retry_after(value: str | None) -> float | None:
     if not value:
         return None
@@ -313,16 +350,50 @@ class BaseFetcher:
         except Exception:
             return None
 
+    def _configured_timeout_seconds(self) -> float:
+        """Resolve per-provider read timeout seconds.
+
+        Precedence:
+          1. ``LYRICA_PROVIDER_<NAME>_TIMEOUT``
+          2. ``LYRICA_PROVIDER_TIMEOUT``
+          3. ``LYRICA_HTTP_READ_TIMEOUT``
+          4. default ``10.0`` seconds
+        """
+        env_name = re.sub(r"[^A-Z0-9]", "_", self.source_name.upper())
+        for key in (
+            f"LYRICA_PROVIDER_{env_name}_TIMEOUT",
+            "LYRICA_PROVIDER_TIMEOUT",
+            "LYRICA_HTTP_READ_TIMEOUT",
+        ):
+            val = _parse_timeout_env(key)
+            if val is not None:
+                return max(0.1, val)
+        return 10.0
+
+    def _configured_timeout(self) -> httpx.Timeout:
+        read_t = self._configured_timeout_seconds()
+        connect_t = min(_parse_timeout_env("LYRICA_HTTP_CONNECT_TIMEOUT") or 5.0, read_t)
+        write_t = min(_parse_timeout_env("LYRICA_HTTP_WRITE_TIMEOUT") or 5.0, read_t)
+        pool_t = min(_parse_timeout_env("LYRICA_HTTP_POOL_TIMEOUT") or 3.0, read_t)
+        return httpx.Timeout(connect=connect_t, read=read_t, write=write_t, pool=pool_t)
+
     def _adaptive_timeout(self) -> httpx.Timeout | None:
         """Compute per-provider adaptive timeout from recent p99 latency (>= 20 samples)."""
         try:
             from src.core.providers import get_provider_state
             st = get_provider_state(self.source_name)
             if st is not None and len(st.latencies) >= 20:
+                base_read = self._configured_timeout_seconds()
                 lats = sorted(st.latencies)
                 p99 = lats[min(len(lats) - 1, int(len(lats) * 0.99))]
-                read_t = max(1.5, min(20.0, p99 * 1.5))
-                return httpx.Timeout(connect=min(10.0, read_t), read=read_t, write=10.0, pool=5.0)
+                floor_t = min(1.5, base_read)
+                read_t = max(floor_t, min(base_read, p99 * 1.5))
+                return httpx.Timeout(
+                    connect=min(10.0, read_t),
+                    read=read_t,
+                    write=min(10.0, read_t),
+                    pool=min(5.0, read_t),
+                )
         except Exception:
             pass
         return None
@@ -337,9 +408,7 @@ class BaseFetcher:
         **kwargs,
     ) -> httpx.Response:
         if "timeout" not in kwargs:
-            at = self._adaptive_timeout()
-            if at is not None:
-                kwargs["timeout"] = at
+            kwargs["timeout"] = self._adaptive_timeout() or self._configured_timeout()
         proxy = self._pick_proxy() if use_proxy else None
         attempts = 2 if proxy else 1
         last_exc: Exception | None = None
@@ -397,6 +466,47 @@ class BaseFetcher:
     def fetch(self, artist: str, song: str, timestamps: bool = False):
         """Override in subclass. May be sync or async."""
         raise NotImplementedError
+
+    async def fetch_outcome(
+        self,
+        artist: str,
+        song: str,
+        timestamps: bool = False,
+        **kwargs,
+    ) -> ProviderOutcome:
+        """Wrap ``fetch(...)`` into a canonical :class:`ProviderOutcome`.
+
+        Clean ``None`` becomes ``not_found``; valid ``dict`` becomes ``found``;
+        HTML garbage, malformed non-dict results, timeouts, network errors, and
+        all ``ProviderError`` failures become ``error``.
+        """
+        try:
+            res = self.fetch(artist, song, timestamps, **kwargs)
+            if inspect.isawaitable(res):
+                res = await res
+        except ProviderError as exc:
+            return ProviderOutcome.failed(exc)
+        except httpx.TimeoutException as exc:
+            return ProviderOutcome.failed(ProviderTimeout(str(exc)))
+        except (httpx.ConnectError, httpx.NetworkError, httpx.TransportError) as exc:
+            return ProviderOutcome.failed(ProviderConnectError(str(exc)))
+        except httpx.HTTPError as exc:
+            return ProviderOutcome.failed(ProviderError(str(exc)))
+        except Exception as exc:
+            return ProviderOutcome.failed(ProviderError(str(exc)))
+
+        if res is None:
+            return ProviderOutcome.not_found()
+        if not isinstance(res, dict):
+            return ProviderOutcome.failed(
+                ProviderBadResponse(f"{self.source_name} returned unexpected type {type(res).__name__}")
+            )
+        lyrics = res.get("lyrics")
+        if isinstance(lyrics, str) and looks_like_html_garbage(lyrics):
+            return ProviderOutcome.failed(
+                ProviderBadResponse(f"{self.source_name} returned HTML garbage instead of lyrics")
+            )
+        return ProviderOutcome.found(res)
 
     async def fetch_by_id(
         self,
