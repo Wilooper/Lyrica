@@ -30,9 +30,11 @@ logger = get_logger("legacy_api")
 router = APIRouter()
 
 _REMOVED_SEQUENCE_TOKENS = {
+    "3": "youtube (ID 3)",
     "4": "netease (ID 4)",
     "5": "megalobiz (ID 5)",
     "6": "musixmatch (ID 6)",
+    "youtube": "youtube (ID 3)",
     "netease": "netease (ID 4)",
     "megalobiz": "megalobiz (ID 5)",
     "musixmatch": "musixmatch (ID 6)",

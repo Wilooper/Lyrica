@@ -201,8 +201,8 @@ async def _try_fetcher(
 		return None
 
 	cost = max(1, int(getattr(fetcher, "cost_per_fetch", 1)))
-	# Single choke point: quota, breaker, and bulkhead before any network I/O.
-	allowed, reason = providers.try_acquire(source_name, cost=cost)
+	# Single choke point: quota, breaker, and bulkhead before any network I/O (off-loop for Redis).
+	allowed, reason = await providers.atry_acquire(source_name, cost=cost)
 	if not allowed:
 		if meta is not None:
 			if reason in ("held", "disabled", "suspect"):
@@ -537,7 +537,7 @@ async def _try_phase(
 		return None
 
 	tie = {name: i for i, name in enumerate(raw_sources)}
-	sources = providers.rank(
+	sources = await providers.arank(
 		tier_name,
 		raw_sources,
 		tie_breaker=tie,
@@ -702,7 +702,7 @@ async def fetch_lyrics_controller(
 			and tier_rank(idx_rows[pname].get("best_tier") or "plain") >= effective_min_rank
 		]
 		if routed:
-			ranked_routed = providers.rank(
+			ranked_routed = await providers.arank(
 				requested_name,
 				routed,
 				index_priors=index_priors,
