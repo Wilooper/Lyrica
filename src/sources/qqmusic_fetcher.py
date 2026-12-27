@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 
-from .base_fetcher import BaseFetcher, build_result, parse_lrc
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage, parse_lrc
 
 logger = logging.getLogger("qqmusic_fetcher")
 
@@ -38,10 +38,12 @@ class QQMusicFetcher(BaseFetcher):
         )
         if resp.status_code == 404:
             return []
+        if looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("QQMusic smartbox returned HTML error page instead of JSON")
         try:
             items = resp.json().get("data", {}).get("song", {}).get("itemlist", [])
-        except Exception:
-            return []
+        except Exception as exc:
+            raise ProviderBadResponse(f"QQMusic smartbox invalid JSON: {exc}") from exc
         out = []
         for s in items:
             if not s.get("mid"):
@@ -59,10 +61,12 @@ class QQMusicFetcher(BaseFetcher):
         resp = await self.http_post(_MUSICU_URL, json=body, headers=_HEADERS, allow_404=True)
         if resp.status_code == 404:
             return []
+        if looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("QQMusic musicu returned HTML error page instead of JSON")
         try:
             songs = resp.json().get("req", {}).get("data", {}).get("body", {}).get("song", {}).get("list", []) or []
-        except Exception:
-            return []
+        except Exception as exc:
+            raise ProviderBadResponse(f"QQMusic musicu invalid JSON: {exc}") from exc
         out = []
         for s in songs:
             if not s.get("mid"):
@@ -101,7 +105,7 @@ class QQMusicFetcher(BaseFetcher):
             if not plain:
                 continue
             return build_result(
-                source="qqmusic", artist=artist, title=song, lyrics=plain,
+                source="qqmusic", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "", lyrics=plain,
                 has_timestamps=bool(timed), timed_lyrics=timed or None,
                 duration_ms=cand.get("duration_ms"), song_id=cand["mid"],
                 album=cand.get("album") or None, strategy="candidate_network",

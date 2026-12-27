@@ -96,7 +96,7 @@ def _word_result(artist="Test Artist", title="Test Song"):
         "source": "fake",
         "artist": artist,
         "title": title,
-        "lyrics": "line one",
+        "lyrics": "line one of the song\nline two of the song",
         "hasTimestamps": True,
         "sync_level": "syllable",
         "timed_lyrics": [{
@@ -350,7 +350,7 @@ def test_missing_song_is_negative_cached(client, registry):
     fake = _FakeFetcher(None)
     registry["fake"] = fake
 
-    url = "/lyrics/?artist=NegCacheArtist&song=Missing&sequence=fake"
+    url = "/v2/lyrics?artist=NegCacheArtist&song=Missing&sequence=fake"
     first = client.get(url)
     assert first.status_code == 200
     assert first.get_json()["status"] == "error"
@@ -395,7 +395,7 @@ def test_wrong_song_result_is_rejected_and_not_cached(client, registry):
     registry["fake"] = wrong
 
     artist, song = "WrongSongArtist", "Wanted Song"
-    response = client.get(f"/lyrics/?artist={artist}&song={song}&sequence=fake")
+    response = client.get(f"/v2/lyrics?artist={artist}&song={song}&sequence=fake")
     assert response.get_json()["status"] == "error"
     assert wrong.calls == 1
     assert load_raw(make_lyrics_cache_key(artist, song, "fake")) is None
@@ -406,7 +406,7 @@ def test_one_raw_fetch_serves_plain_and_line_views(client, registry):
     fake = _FakeFetcher(_line_result("CacheArtist", "CacheSong"))
     registry["fake"] = fake
 
-    base = "/lyrics/?artist=CacheArtist&song=CacheSong&sequence=fake"
+    base = "/v2/lyrics?artist=CacheArtist&song=CacheSong&sequence=fake"
     timed = client.get(base + "&timestamps=true")
     assert timed.get_json()["data"]["hasTimestamps"] is True
     assert fake.calls == 1
@@ -426,7 +426,7 @@ def test_100_concurrent_identical_requests_fetch_once(client, registry):
 
     fake = _FakeFetcher(_line_result("StampedeArtist", "StampedeSong"), delay=0.2)
     registry["fake"] = fake
-    url = "/lyrics/?artist=StampedeArtist&song=StampedeSong&sequence=fake&timestamps=true"
+    url = "/v2/lyrics?artist=StampedeArtist&song=StampedeSong&sequence=fake&timestamps=true"
     statuses: list[int] = []
     lock = threading.Lock()
 
@@ -477,7 +477,7 @@ def test_lower_tier_upgrade_does_not_overwrite_richer_cache(client, registry):
 def test_v1_view_cache_etag_and_304(client, registry):
     fake = _FakeFetcher(_line_result("EtagArtist", "EtagSong"))
     registry["fake"] = fake
-    url = "/lyrics/?artist=EtagArtist&song=EtagSong&sequence=fake&timestamps=true"
+    url = "/v2/lyrics?artist=EtagArtist&song=EtagSong&sequence=fake&timestamps=true"
 
     first = client.get(url)
     assert first.status_code == 200
@@ -516,7 +516,9 @@ def test_v2_lean_payload_and_tier_guard(client, registry):
         "source": "fake", "artist": plain_artist, "title": plain_song, "lyrics": "a\nb",
     }}
     save_raw(make_lyrics_cache_key(plain_artist, plain_song), plain, "plain")
-    registry["fake"] = _FakeFetcher(None)
+    fake = _FakeFetcher(None)
+    fake.tiers = ("word", "line", "plain")
+    registry["fake"] = fake
     blocked = client.get(
         f"/v2/lyrics?artist={plain_artist}&song={plain_song}&tier=word&allow_lower=false"
     )
@@ -770,7 +772,7 @@ def test_v2_duration_param_verifies_and_rejects_wrong_recording(client, registry
 def test_v1_duration_param_verifies_and_rejects_wrong_recording(client, registry):
     artist, song = "DurArtistV1", "DurSongV1"
     registry["fake"] = _FakeFetcher(_line_result(artist, song))
-    base = f"/lyrics/?artist={artist}&song={song}&timestamps=true&sequence=fake"
+    base = f"/v2/lyrics?artist={artist}&song={song}&timestamps=true&sequence=fake"
 
     wrong = client.get(base + "&duration=240")
     assert wrong.get_json()["status"] == "error"

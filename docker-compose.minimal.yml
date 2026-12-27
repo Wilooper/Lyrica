@@ -18,12 +18,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64M
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:7860/health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 15s
-      retries: 3
+    # Inherits Dockerfile's stdlib Python HEALTHCHECK (the slim image omits curl).
 
 volumes:
   lyrica-data:

@@ -21,6 +21,7 @@ from src.logger import get_logger
 from src.validator import (
     extract_artist_song_from_result,
     get_similarity_ratio,
+    normalize_string,
     validate_lyrics_match,
 )
 
@@ -97,8 +98,10 @@ def _content_score(result: dict) -> tuple[float, str]:
     for marker in _BOILERPLATE:
         if marker in lowered and len(lowered) < 400:
             return 0.0, f"boilerplate content: {marker}"
-    if len(text.strip()) < 10:
-        return 0.2, "lyrics too short"
+    stripped = text.strip()
+    non_empty_lines = [ln for ln in stripped.splitlines() if ln.strip()]
+    if len(stripped) < 15 or (len(non_empty_lines) < 2 and len(stripped) < 35):
+        return 0.0, "lyrics too short (stub)"
     return 1.0, "ok"
 
 
@@ -229,6 +232,22 @@ def verify_result(
         elif duration is None and _range_overflow(result, expected_duration_ms) > _RANGE_OVERFLOW_LIMIT:
             duration_fail = "timestamps run past the requested duration"
 
+    # Issue 3: Echoed / unverified provider metadata cannot prove the song matches.
+    unverified_metadata = bool(result.get("unverified_metadata") or result.get("metadata_echoed"))
+
+    # Issue 4: Cross-script results require artist match AND either a matching
+    # duration or a known title alias (never accept solely on artist similarity).
+    cross_script_fail = ""
+    if match.get("script_mismatch") and match.get("valid"):
+        raw_aliases = result.get("aliases") or result.get("alt_titles") or []
+        req_norm = normalize_string(requested_song)
+        has_alias = isinstance(raw_aliases, (list, tuple)) and any(
+            isinstance(a, str) and normalize_string(a) == req_norm for a in raw_aliases
+        )
+        has_dur_match = duration is not None and duration > 0.0
+        if not (has_dur_match or has_alias):
+            cross_script_fail = "cross-script title requires matching duration or known alias"
+
     total_weight = sum(weight for weight, _ in weighted) or 1.0
     confidence = sum(weight * score for weight, score in weighted) / total_weight
     confidence = round(max(0.0, min(1.0, confidence)), 4)
@@ -236,6 +255,11 @@ def verify_result(
     reasons = []
     if not match.get("valid"):
         reasons.append(match.get("reason") or "metadata mismatch")
+    if unverified_metadata:
+        reasons.append("unverified echoed metadata")
+        confidence = 0.0
+    if cross_script_fail:
+        reasons.append(cross_script_fail)
     if content < 1.0:
         reasons.append(content_reason)
     if lrc is not None and lrc < 1.0:
@@ -245,12 +269,26 @@ def verify_result(
     if duration_fail and duration_fail not in reasons:
         reasons.append(duration_fail)
 
-    accepted = (
-        bool(match.get("valid"))
-        and content > 0.0
-        and confidence >= MIN_CONFIDENCE
+    # Film songs without a credit match may pass ONLY with exact base title AND matching duration.
+    film_dur_ok = (
+        not match.get("valid")
+        and bool(match.get("film_duration_fallback"))
+        and duration is not None
+        and duration > 0.0
         and not duration_fail
     )
+
+    accepted = (
+        (bool(match.get("valid")) or film_dur_ok)
+        and not unverified_metadata
+        and not cross_script_fail
+        and content > 0.0
+        and (film_dur_ok or confidence >= MIN_CONFIDENCE)
+        and not duration_fail
+    )
+    if film_dur_ok and accepted:
+        reasons = [r for r in reasons if r != match.get("reason")]
+        reasons.insert(0, "film song exact title + matching duration")
 
     if accepted and confidence < ACCEPT_CONFIDENCE:
         logger.info(

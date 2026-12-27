@@ -10,7 +10,13 @@ import logging
 import os
 
 from src.core.ttml import parse_ttml
-from .base_fetcher import BaseFetcher, ProviderAuthError, ProviderBadResponse, build_result
+from .base_fetcher import (
+    BaseFetcher,
+    ProviderAuthError,
+    ProviderBadResponse,
+    build_result,
+    looks_like_html_garbage,
+)
 
 logger = logging.getLogger("better_lyrics_fetcher")
 
@@ -75,6 +81,8 @@ class BetterLyricsFetcher(BaseFetcher):
             plain, timed = parse_ttml(raw)
             if not plain:
                 return None
+        elif looks_like_html_garbage(raw):
+            raise ProviderBadResponse("BetterLyrics returned HTML garbage instead of lyrics")
         lyrics_text = plain or raw
         if not lyrics_text:
             return None
@@ -89,4 +97,6 @@ class BetterLyricsFetcher(BaseFetcher):
             song_id=data.get("songId"),
             sync_level="word" if (timed and any(t.get("words") for t in timed)) else ("line" if timed else None),
             strategy="candidate_network",
+            metadata_echoed=True,
+            unverified_metadata=True,
         )

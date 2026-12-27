@@ -9,12 +9,11 @@ import os
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
-from src.cache import cache_stats, clear_cache
+from src.cache import clear_cache
 from src.logger import get_logger
 from src.proxy_manager import get_proxy_manager
 from src.lyrics_core import _admin_key_ok, _error_details, _sanitize_text
@@ -22,6 +21,13 @@ from src.user_config import get_user_config, reload_user_config
 
 from .deps import _client_key, rate_limit
 from .docs import ADMIN_AUTH, PROXY_BODY_DOC
+from .meta import (
+    _now,
+    build_cache_stats_payload,
+    build_providers_health_payload,
+    provider_details,
+    redis_status as check_redis_status,
+)
 
 router = APIRouter()
 logger = get_logger("api.admin")
@@ -34,10 +40,6 @@ _ADMIN_MAX_TRACKED = 5000
 _admin_lock = threading.Lock()
 _admin_failures: dict[str, deque[float]] = {}
 _admin_lockouts: dict[str, float] = {}
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _supplied_key(request: Request) -> str | None:
@@ -57,7 +59,17 @@ def _prune_admin_tracking_locked(now: float) -> None:
         _admin_failures.pop(next(iter(_admin_failures)), None)
 
 
-def _admin_ok(request: Request) -> bool:
+def is_admin_request(request: Request, *, record_failure: bool = True) -> bool:
+    """Return True if the request carries a valid admin key (Bearer or X-ADMIN-KEY).
+
+    When ``record_failure=False`` (for dual public/admin endpoints such as
+    ``/v2/health`` and ``/cache/stats``), missing/invalid credentials simply
+    return ``False`` without incrementing brute-force lockout counters.
+    """
+    supplied = _supplied_key(request)
+    if not record_failure:
+        return bool(supplied) and _admin_key_ok(supplied)
+
     client = _client_key(request)
     now = time.time()
     with _admin_lock:
@@ -74,7 +86,7 @@ def _admin_ok(request: Request) -> bool:
                 )
             _admin_lockouts.pop(client, None)
 
-    if _admin_key_ok(_supplied_key(request)):
+    if _admin_key_ok(supplied):
         with _admin_lock:
             _admin_failures.pop(client, None)
             _admin_lockouts.pop(client, None)
@@ -92,16 +104,19 @@ def _admin_ok(request: Request) -> bool:
     return False
 
 
+def _admin_ok(request: Request) -> bool:
+    return is_admin_request(request, record_failure=True)
+
+
 def _unauthorized(message: str = "Unauthorized") -> JSONResponse:
     return JSONResponse({"status": "error", "error": {"message": message}}, status_code=403)
 
 
 @router.get("/cache/stats", tags=["Meta"], summary="Cache statistics", dependencies=[Depends(rate_limit)])
-def route_cache_stats():
-    """Cache statistics (public; filesystem paths are redacted)."""
+def route_cache_stats(request: Request):
+    """Cache statistics (redacted summary for public callers; full details for admins)."""
     try:
-        stats = cache_stats()
-        stats.pop("cache_dir", None)
+        stats = build_cache_stats_payload(include_details=is_admin_request(request, record_failure=False))
         return {"status": "success", **stats}
     except Exception as exc:
         logger.error("Cache stats error: %s", exc)
@@ -242,7 +257,7 @@ async def _json_body(request: Request) -> dict:
 def admin_cache_stats(request: Request):
     if not _admin_ok(request):
         return JSONResponse({"error": "unauthorized"}, status_code=403)
-    return cache_stats()
+    return build_cache_stats_payload(include_details=True)
 
 
 @router.post("/admin/cache/clear", include_in_schema=False, dependencies=[Depends(rate_limit)])
@@ -258,13 +273,10 @@ def admin_cache_clear(request: Request):
 def admin_providers_list(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
-    from src.api.meta import provider_details
-    from src.core import providers
-
     return {
         "status": "success",
         "providers": provider_details(),
-        "health": providers.snapshot(),
+        "health": build_providers_health_payload(include_details=True),
         "timestamp": _now(),
     }
 
@@ -371,27 +383,16 @@ def admin_status_json(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
     from src import __version__
-    from src.cache import get_redis_client
-    from src.core import providers
     from src.core.profiles import resolve_profile
     from src.core.provider_index import get_provider_index
     from src.logger import get_recent_logs
 
     prof = resolve_profile()
-    rcli = get_redis_client()
-    redis_status = "disconnected"
-    if rcli is not None:
-        try:
-            rcli.ping()
-            redis_status = "connected"
-        except Exception:
-            redis_status = "error"
-
     return {
         "status": "success",
         "version": __version__,
         "uptime_s": int(time.time() - _START_TIME),
-        "redis": redis_status,
+        "redis": check_redis_status(),
         "profile": {
             "name": prof.name,
             "reason": prof.reason,
@@ -399,9 +400,9 @@ def admin_status_json(request: Request):
             "l1_max_mb": prof.l1_max_mb,
             "lookup_concurrency": prof.lookup_concurrency,
         },
-        "cache": cache_stats(),
+        "cache": build_cache_stats_payload(include_details=True),
         "index": get_provider_index().get_stats(),
-        "providers": providers.snapshot(),
+        "providers": build_providers_health_payload(include_details=True),
         "recent_logs": get_recent_logs(),
         "timestamp": _now(),
     }
@@ -429,14 +430,13 @@ def prometheus_metrics(request: Request):
     if not public and not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
 
-    from src.core import providers
     from src.core.provider_index import get_provider_index
 
     lines = [
         "# HELP lyrica_l1_bytes Current L1 memory cache bytes",
         "# TYPE lyrica_l1_bytes gauge",
     ]
-    c = cache_stats()
+    c = build_cache_stats_payload(include_details=True)
     lines.append(f"lyrica_l1_bytes {c.get('l1_bytes', 0)}")
     lines.append(f"lyrica_l1_entries {c.get('l1_entries', 0)}")
     lines.append(f"lyrica_l1_evictions_total {c.get('l1_evictions', 0)}")
@@ -444,7 +444,7 @@ def prometheus_metrics(request: Request):
     idx = get_provider_index().get_stats()
     lines.append(f"lyrica_index_rows {idx.get('total_rows', 0)}")
 
-    snap = providers.snapshot()
+    snap = build_providers_health_payload(include_details=True)
     state_map = {"healthy": 0, "degraded": 1, "suspect": 2, "probing": 3, "held": 4, "disabled": 5}
     for pname, info in snap.items():
         s_val = state_map.get(info.get("state", "healthy"), 0)

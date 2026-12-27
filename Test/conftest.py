@@ -8,10 +8,12 @@ async tests with an actionable message instead of failing the whole run with
 
 import inspect
 import os
+import tempfile
 
 # These must be set before any test module imports ``src.config``, because the
 # config module reads its values once at import time. Setting them inside a
 # test module only works when that module happens to be collected first.
+os.environ.setdefault("LYRICA_DATA_DIR", tempfile.mkdtemp(prefix="lyrica_test_data_"))
 os.environ.setdefault("ADMIN_KEY", "test-admin-key")
 os.environ.setdefault("RATELIMIT_ENABLED", "false")
 os.environ.setdefault("LYRICA_RATELIMIT_ENABLED", "false")

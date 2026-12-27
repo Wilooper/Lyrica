@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Any
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("kuwo_fetcher")
 
@@ -42,14 +42,16 @@ def _clean(text: str) -> str:
 
 def _loads_jsonish(text: str) -> Any:
     text = text.strip()
+    if looks_like_html_garbage(text):
+        raise ProviderBadResponse("Kuwo returned HTML error page instead of JSON")
     try:
         return json.loads(text)
     except Exception:
         pass
     try:
         return json.loads(re.sub(r"(?<!\\)'", '"', text))
-    except Exception:
-        return {}
+    except Exception as exc:
+        raise ProviderBadResponse(f"Kuwo invalid JSON: {exc}") from exc
 
 
 def _to_ms(value: Any) -> int | None:
@@ -128,7 +130,7 @@ class KuwoFetcher(BaseFetcher):
             if not timed:
                 continue
             return build_result(
-                source="kuwo", artist=artist, title=song,
+                source="kuwo", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics="\n".join(t["text"] for t in timed),
                 has_timestamps=True, timed_lyrics=timed,
                 duration_ms=cand.get("duration_ms"), song_id=cand["rid"],

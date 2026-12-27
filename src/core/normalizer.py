@@ -57,7 +57,16 @@ _EDITION_TAIL_RE = re.compile(
 )
 
 _APOSTROPHE_RE = re.compile(r"[\u2018\u2019\u02bc`´]")
-_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+def strip_punctuation(text: str, repl: str = " ") -> str:
+    """Remove punctuation and symbols but keep combining marks.
+
+    ``\\w`` does not match Indic vowel signs, so a regex such as ``[^\\w\\s]``
+    turns different words (दिल, दाल) into the same text.
+    """
+    return "".join(
+        ch if ch.isspace() or unicodedata.category(ch)[0] in "LMN" else repl
+        for ch in text
+    )
 _WS_RE = re.compile(r"\s+", re.UNICODE)
 _AND_RE = re.compile(r"\s*&\s*")
 
@@ -92,7 +101,7 @@ def normalize_text(value: str | None) -> str:
     text = _strip_bracket_noise(text)
     text = _FEAT_TAIL_RE.sub(" ", text)
     text = _EDITION_TAIL_RE.sub(" ", text)
-    text = _PUNCT_RE.sub(" ", text)
+    text = strip_punctuation(text)
     text = _WS_RE.sub(" ", text)
     return text.strip()
 
@@ -102,6 +111,7 @@ _VARIANT_RE = re.compile(
     r"\b(live|acoustic|instrumental|karaoke|demo|remix|radio\s+edit"
     r"|(?:extended|club|dub)\s+mix|sped\s+up|slowed|reverb|a\s+cappella|acapella)\b"
 )
+_SAME_RECORDING_RE = re.compile(r"\b(remaster(?:ed)?|album|original|explicit|clean|single|deluxe)\b")
 _DASH_SPLIT_RE = re.compile(r"\s[-\u2013\u2014]\s")
 
 
@@ -121,6 +131,12 @@ def variant_tags(value: str | None) -> tuple[str, ...]:
         for segment in segments
         for match in _VARIANT_RE.finditer(segment)
     }
+    # Language versions and re-recordings have different lyrics or timing, so
+    # they must not share a cache entry.
+    for segment in segments:
+        label = _WS_RE.sub(" ", strip_punctuation(segment)).strip()
+        if "version" in label.split() and not _SAME_RECORDING_RE.search(label):
+            tags.add(label)
     return tuple(sorted(tags))
 
 

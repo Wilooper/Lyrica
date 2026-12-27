@@ -31,6 +31,8 @@ from src.logger import get_logger
 
 logger = get_logger("providers")
 
+# Conservative local safety defaults (requests/min), NOT asserted upstream limits.
+# Override any provider via LYRICA_PROVIDER_<NAME>_RPM (uppercase name).
 _DEFAULT_RPM = {
     "genius": 15,
     "lrclib": 15,
@@ -317,7 +319,20 @@ class _ProviderState:
             self.last_error = str(s["last_error"])
 
     def _persist_locked(self) -> None:
-        save_provider_state_redis(self.name, self._to_store_dict_locked(), list(self.health_window), self._limits_dict_locked())
+        state_copy = self._to_store_dict_locked()
+        win_copy = list(self.health_window)
+        limits_copy = self._limits_dict_locked()
+        self.last_redis_sync = time.time()
+        if _in_event_loop():
+            save_fn = save_provider_state_redis
+            threading.Thread(
+                target=save_fn,
+                args=(self.name, state_copy, win_copy, limits_copy),
+                name=f"redis-persist-{self.name}",
+                daemon=True,
+            ).start()
+        else:
+            save_provider_state_redis(self.name, state_copy, win_copy, limits_copy)
 
     def _sync_from_redis_if_stale_locked(self, now: float) -> None:
         if now - self.last_redis_sync < 1.5:
@@ -329,6 +344,7 @@ class _ProviderState:
 
     def try_acquire(self, cost: int = 1, *, allow_probing: bool = False) -> tuple[bool, str]:
         now = time.time()
+        transitioned = False
         with self.lock:
             self._sync_from_redis_if_stale_locked(now)
             if self.name in _DISABLED_ENV or self.state == "disabled":
@@ -336,8 +352,9 @@ class _ProviderState:
             if self.state == "held":
                 if now < self.hold_until:
                     return False, "held"
-                self.state = "probing"
-                self.since = now
+                self._transition_locked("probing", now, "hold expired")
+                self._persist_locked()
+                transitioned = True
             if self.state == "suspect":
                 if not self.suspect_probing:
                     _trigger_suspect_probes(self.name)
@@ -345,9 +362,15 @@ class _ProviderState:
             if self.state == "probing" and not allow_probing:
                 if not self.probe_inflight:
                     _trigger_hold_probe(self.name)
+                if transitioned:
+                    _schedule_disk_flush()
                 return False, "probing"
             if now < self.cooldown_until:
+                if transitioned:
+                    _schedule_disk_flush()
                 return False, "rate_limited"
+        if transitioned:
+            _schedule_disk_flush()
 
         shared = redis_try_acquire_bucket(self.name, self.capacity, cost=cost)
         if shared is not None:
@@ -470,10 +493,13 @@ class _ProviderState:
                 self.gone_count += 1
                 self.gone_minutes.add(int(now // 60))
                 self.last_error = redact(error or f"HTTP {status or 404}")[:200]
+                old_state = self.state
                 if self.state == "probing" and from_probe:
                     self._handle_probe_failure_locked(now, max_strikes, max_hold, hold_override=hold_404, reason="404 gone")
                 elif self.gone_count >= 5 and len(self.gone_minutes) >= 2 and self.state in ("healthy", "degraded"):
                     should_spawn_gone_probe = True
+                if self.state != old_state:
+                    should_flush = True
                 self._persist_locked()
             else:
                 # "fail" or "auth"
@@ -483,16 +509,21 @@ class _ProviderState:
                 self.last_error = redact(error or (f"HTTP {status}" if status else "transport failure"))[:200]
                 self.window.append("fail")
                 self.health_window.append("fail")
+                old_state = self.state
 
                 if self.state == "probing" and from_probe:
                     self._handle_probe_failure_locked(now, max_strikes, max_hold, reason=self.last_error)
                 elif self.state in ("healthy", "degraded"):
+                    degrade_threshold = max(2, _cfg_int("LYRICA_DEGRADE_THRESHOLD", "degrade_threshold", 3))
+                    fail_count = sum(1 for x in self.window if x == "fail")
                     if self.window.maxlen is not None and len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
                         self._transition_locked("suspect", now, self.last_error)
                         should_spawn_suspect = True
-                    else:
+                    elif self.state == "healthy" and fail_count >= degrade_threshold:
                         self._transition_locked("degraded", now, self.last_error)
 
+                if self.state != old_state:
+                    should_flush = True
                 self._persist_locked()
 
         if should_flush:
@@ -598,6 +629,14 @@ _SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asy
 _SEM_LOCK = threading.Lock()
 
 
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 def _schedule_disk_flush() -> None:
     if not _DISK_FLUSH_LOCK.acquire(blocking=False):
         return
@@ -607,9 +646,25 @@ def _schedule_disk_flush() -> None:
             for name, st in _STATES.items():
                 with st.lock:
                     payload[name] = {"state": st._to_store_dict_locked(), "limits": st._limits_dict_locked()}
-        save_all_disk(payload)
-    finally:
+    except Exception:
         _DISK_FLUSH_LOCK.release()
+        raise
+
+    if _in_event_loop():
+        save_fn = save_all_disk
+
+        def _bg_flush() -> None:
+            try:
+                save_fn(payload)
+            finally:
+                _DISK_FLUSH_LOCK.release()
+
+        threading.Thread(target=_bg_flush, name="provider-disk-flush", daemon=True).start()
+    else:
+        try:
+            save_all_disk(payload)
+        finally:
+            _DISK_FLUSH_LOCK.release()
 
 
 def _ensure_disk_loaded() -> None:
@@ -620,12 +675,17 @@ def _ensure_disk_loaded() -> None:
     saved = load_all_disk()
     suspect_names: list[str] = []
     for name, data in saved.items():
-        if isinstance(data, dict):
-            st = get_state(name)
-            with st.lock:
-                st._apply_persisted_locked(data)
-                if st.state == "suspect":
-                    suspect_names.append(name)
+        if not isinstance(data, dict):
+            continue
+        # Never clobber an active in-memory state machine with a stale disk snapshot.
+        with _STATES_LOCK:
+            if name in _STATES:
+                continue
+        st = get_state(name)
+        with st.lock:
+            st._apply_persisted_locked(data)
+            if st.state == "suspect":
+                suspect_names.append(name)
     for name in suspect_names:
         _trigger_suspect_probes(name)
 
@@ -698,6 +758,7 @@ def rank(
     median_p50 = sorted(p50_values)[len(p50_values) // 2] if p50_values else 0.0
 
     weights: dict[str, float] = {}
+    transitioned_any = False
     for st in states:
         with st.lock:
             st._sync_from_redis_if_stale_locked(now)
@@ -706,8 +767,9 @@ def rank(
             if st.state == "held":
                 if now < st.hold_until:
                     continue
-                st.state = "probing"
-                st.since = now
+                st._transition_locked("probing", now, "hold expired")
+                st._persist_locked()
+                transitioned_any = True
             if st.state == "probing":
                 if not st.probe_inflight:
                     _trigger_hold_probe(st.name)
@@ -740,6 +802,9 @@ def rank(
             w = base * prior * s_mult * health * headroom * lat_factor * slow_factor
             if w > 0:
                 weights[st.name] = w
+
+    if transitioned_any:
+        _schedule_disk_flush()
 
     if not weights:
         return []
@@ -818,11 +883,15 @@ def _trigger_suspect_probes(name: str) -> None:
                     time.sleep(interval)
                 # 10 of 10 probes failed -> held
                 now = time.time()
+                transitioned = False
                 with st.lock:
                     if st.state == "suspect":
                         st.hold_until = now + hold_secs
                         st._transition_locked("held", now, st.last_error or "suspect probes failed")
                         st._persist_locked()
+                        transitioned = True
+                if transitioned:
+                    _schedule_disk_flush()
             finally:
                 release_probe_lock(name)
         finally:
@@ -851,6 +920,7 @@ def _trigger_gone_probe(name: str, hold_404: int) -> None:
                     st.hold_until = now + hold_404
                     st._transition_locked("held", now, "404 gone canary failed")
                     st._persist_locked()
+                _schedule_disk_flush()
             finally:
                 release_probe_lock(name)
         finally:
@@ -973,6 +1043,7 @@ def hold_provider(name: str, seconds: Optional[int] = None, reason: str = "admin
         st.hold_until = now + dur
         st._transition_locked("held", now, reason)
         st._persist_locked()
+    _schedule_disk_flush()
     return st.snapshot()
 
 
@@ -988,6 +1059,7 @@ def release_provider(name: str) -> dict:
         st.disabled_reason = ""
         st._transition_locked("healthy", now, "admin release")
         st._persist_locked()
+    _schedule_disk_flush()
     return st.snapshot()
 
 
@@ -1001,7 +1073,62 @@ def disable_provider(name: str, reason: str = "admin disable") -> dict:
     with st.lock:
         st._transition_locked("disabled", now, reason)
         st._persist_locked()
+    _schedule_disk_flush()
     return st.snapshot()
+
+
+# ── Async wrappers (avoid blocking event loops on Redis/disk I/O) ───────────
+
+async def atry_acquire(name: str, cost: int = 1, *, allow_probing: bool = False) -> tuple[bool, str]:
+    return await asyncio.to_thread(try_acquire, name, cost, allow_probing=allow_probing)
+
+
+async def arefund_token(name: str, cost: int = 1) -> None:
+    await asyncio.to_thread(refund_token, name, cost)
+
+
+async def aavailable(name: str) -> bool:
+    return await asyncio.to_thread(available, name)
+
+
+async def arank(
+    tier: str,
+    candidates: list[str] | tuple[str, ...],
+    *,
+    tie_breaker: dict[str, int] | None = None,
+    index_priors: dict[str, float] | None = None,
+    script_multipliers: dict[str, float] | None = None,
+) -> list[str]:
+    return await asyncio.to_thread(
+        rank,
+        tier,
+        candidates,
+        tie_breaker=tie_breaker,
+        index_priors=index_priors,
+        script_multipliers=script_multipliers,
+    )
+
+
+async def arecord_outcome(
+    name: str,
+    outcome: str,
+    latency: float = 0.0,
+    *,
+    status: Optional[int] = None,
+    retry_after: Optional[float] = None,
+    error: str = "",
+    not_found: bool = False,
+) -> None:
+    await asyncio.to_thread(
+        record_outcome,
+        name,
+        outcome,
+        latency,
+        status=status,
+        retry_after=retry_after,
+        error=error,
+        not_found=not_found,
+    )
 
 
 def snapshot() -> dict[str, dict]:

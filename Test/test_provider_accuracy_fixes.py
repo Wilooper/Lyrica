@@ -146,6 +146,7 @@ def test_rate_limit_retry_after_is_at_least_one_second(monkeypatch):
     monkeypatch.setattr(deps, "_ENABLED", True)
     monkeypatch.setattr(deps, "_LIMIT", 1)
     monkeypatch.setattr(deps, "_WINDOW", 60)
+    monkeypatch.setattr(deps, "_get_redis_client", lambda: None)
     with deps._lock:
         deps._buckets.clear()
         # Simulate an entry expiring in 0.2s (would previously yield Retry-After: 0).

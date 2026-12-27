@@ -53,6 +53,9 @@ class UserConfig:
 	default_word: bool = False
 	default_syllabus: bool = False
 	default_language: str = "en"
+	default_tier: str | None = None
+	allow_lower_tier: bool | None = None
+	include_metadata: bool | None = None
 	default_sequence: list[int] = field(default_factory=lambda: [1, 2, 3, 4, 5, 6, 7, 8])
 	reload_on_config_change: bool = False
 	genius_rpm: int = 15
@@ -94,6 +97,9 @@ class UserConfig:
 				"word": self.default_word,
 				"syllabus": self.default_syllabus,
 				"language": self.default_language,
+				"default_tier": self.default_tier,
+				"allow_lower_tier": self.allow_lower_tier,
+				"include_metadata": self.include_metadata,
 				"sequence": self.default_sequence,
 			},
 			"reload": {"reload_on_config_change": self.reload_on_config_change},
@@ -154,6 +160,23 @@ def _load_from_path(path: Path) -> UserConfig:
 		cfg.default_syllabus = _parse_bool(defaults.get("syllabus"), cfg.default_syllabus)
 		cfg.default_language = (defaults.get("language") or cfg.default_language).strip().lower()
 		cfg.default_sequence = _parse_sequence(defaults.get("sequence"))
+		if defaults.get("default_tier") is not None:
+			tier_val = (defaults.get("default_tier") or "").strip().lower()
+			cfg.default_tier = tier_val or None
+		if defaults.get("allow_lower_tier") is not None:
+			cfg.allow_lower_tier = _parse_bool(defaults.get("allow_lower_tier"), True)
+		if defaults.get("include_metadata") is not None:
+			cfg.include_metadata = _parse_bool(defaults.get("include_metadata"), cfg.default_metadata)
+
+	if parser.has_section("lyrics"):
+		lyrics_sec = parser["lyrics"]
+		if lyrics_sec.get("default_tier") is not None:
+			tier_val = (lyrics_sec.get("default_tier") or "").strip().lower()
+			cfg.default_tier = tier_val or None
+		if lyrics_sec.get("allow_lower_tier") is not None:
+			cfg.allow_lower_tier = _parse_bool(lyrics_sec.get("allow_lower_tier"), True)
+		if lyrics_sec.get("include_metadata") is not None:
+			cfg.include_metadata = _parse_bool(lyrics_sec.get("include_metadata"), cfg.default_metadata)
 
 	if parser.has_section("reload"):
 		cfg.reload_on_config_change = _parse_bool(parser["reload"].get("reload_on_config_change"), False)

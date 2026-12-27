@@ -25,7 +25,7 @@ import re
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
-from .base_fetcher import BaseFetcher, ProviderError, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, ProviderError, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("utanet_fetcher")
 
@@ -146,6 +146,13 @@ class UtanetFetcher(BaseFetcher):
             if c["songId"] not in seen:
                 seen.add(c["songId"])
                 unique.append(c)
+        if not unique:
+            stripped = html.lstrip()
+            low = stripped.lower()
+            if stripped.startswith(("{", "[")):
+                raise ProviderBadResponse(self.source_name, "Unexpected JSON response from Melon search")
+            if ("<html" in low or "<!doctype" in low) and "melon" not in low:
+                raise ProviderBadResponse(self.source_name, "Unexpected HTML error page from Melon search")
         return unique[:3]
 
     async def _try_candidate(
@@ -179,11 +186,13 @@ class UtanetFetcher(BaseFetcher):
         plain_text = "\n".join(lines)
         if not plain_text:
             return None
+        if looks_like_html_garbage(plain_text):
+            raise ProviderBadResponse("Melon returned HTML garbage instead of lyrics")
 
         return build_result(
             source="melon",
-            artist=artist,
-            title=song,
+            artist=cand.get("artist") or "",
+            title=cand.get("title") or "",
             lyrics=plain_text,
             has_timestamps=False,
             timed_lyrics=None,

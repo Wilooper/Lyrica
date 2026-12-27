@@ -15,7 +15,7 @@ import html as _html
 import logging
 import re
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("genie_fetcher")
 
@@ -57,6 +57,10 @@ class GenieFetcher(BaseFetcher):
             })
             if len(out) >= _MAX_RESULTS:
                 break
+        if not out and looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("Genie returned HTML error page instead of search results")
+        if not out and resp.text.strip().startswith("{"):
+            raise ProviderBadResponse("Genie returned unexpected JSON instead of search HTML")
         return out
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
@@ -78,7 +82,7 @@ class GenieFetcher(BaseFetcher):
             if not text:
                 continue
             return build_result(
-                source="genie", artist=artist, title=song,
+                source="genie", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics=text, has_timestamps=False,
                 song_id=cand["id"], strategy="candidate_dom",
             )

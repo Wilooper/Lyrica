@@ -81,7 +81,7 @@ def test_admin_routes_show_authorize(spec):
 
 
 # ── hidden aliases and historical error envelopes still work ─────────────────
-@pytest.mark.parametrize("path", ["/lyrics", "/lyrics/", "/v2/lyrics"])
+@pytest.mark.parametrize("path", ["/v2/lyrics"])
 def test_lyrics_aliases_keep_missing_param_envelope(client, path):
     r = client.get(path)
     assert r.status_code == 400
@@ -96,7 +96,7 @@ def test_metadata_missing_params_is_400_not_422(client, path):
 
 
 def test_other_required_params_keep_400_envelopes(client):
-    assert client.get("/suggestion").status_code == 404
+    assert client.get("/suggestion").status_code == 410
     assert client.get("/api/jiosaavn/search").status_code == 410
     assert client.get("/api/jiosaavn/play").status_code == 410
 

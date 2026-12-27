@@ -32,6 +32,7 @@ Architecture
 
 import re
 import unicodedata
+from src.core.normalizer import strip_punctuation
 from src.logger import get_logger
 
 try:  # rapidfuzz is a small wheel and ~5-10x faster than difflib
@@ -104,7 +105,7 @@ def normalize_string(text: str) -> str:
     if not text:
         return ""
     text = unicodedata.normalize("NFC", text[:_MAX_STR_LEN])
-    text = re.sub(r"[^\w\s]", "", text, flags=re.UNICODE)
+    text = strip_punctuation(text, "")
     text = re.sub(r"\s+", " ", text)
     return text.lower().strip()
 
@@ -126,6 +127,47 @@ def split_artists(artist_str: str) -> list:
             seen.add(n)
             result.append(n)
     return result
+
+
+_CREDIT_KEYS = (
+    "composer", "composers", "music", "credits", "credited_artists",
+    "album_artist", "albumArtist", "singer", "performer",
+)
+_FILM_TITLE_RE = re.compile(r'(?:^|\s|\(|\[|[-–—])\s*from\s+["\']?\S+', re.IGNORECASE)
+_FILM_TAIL_RE = re.compile(r'\s*(?:[\(\[]\s*from\s+[^\)\]]+[\)\]]|[-–—]\s*from\s+.+|\bfrom\s+["\']?[^"\']+["\']?)\s*$', re.IGNORECASE)
+
+
+def _extract_credit_artists(result: dict) -> list[str]:
+    """Return deduplicated normalized names from composer/credit fields."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for key in _CREDIT_KEYS:
+        val = result.get(key)
+        if not val:
+            continue
+        items = val if isinstance(val, (list, tuple)) else [val]
+        for item in items:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "")
+            else:
+                name = str(item)
+            for part in split_artists(name):
+                if part and part not in seen:
+                    seen.add(part)
+                    out.append(part)
+    return out
+
+
+def _is_film_title(raw_title: str) -> bool:
+    return bool(raw_title and _FILM_TITLE_RE.search(raw_title))
+
+
+def _exact_film_base_match(requested_song: str, raw_returned_title: str) -> bool:
+    """True if ``raw_returned_title`` stripped of its ``(From "...")`` suffix equals ``requested_song``."""
+    base = _FILM_TAIL_RE.sub("", raw_returned_title or "").strip()
+    if not base:
+        return False
+    return normalize_string(base) == normalize_string(requested_song)
 
 
 def extract_artist_song_from_result(result: dict) -> tuple:
@@ -182,6 +224,97 @@ def _adaptive_threshold(text: str, base: float) -> float:
 
 
 _SUBTITLE_SEP_RE = re.compile(r'^\s*(?:[-–—:]|\(|\[)')
+
+
+_UNREQUESTED_VARIANT_RE = re.compile(
+    r'\b(?:lofi|lo[\s-]?fi|remix|slowed|reverb|mashup|nightcore|sped\s+up|karaoke|'
+    r'instrumental|cover|tribute|reprise[sd]?|8d|originally\s+by|in\s+the\s+style\s+of|made\s+famous\s+by)\b',
+    re.IGNORECASE,
+)
+_COVER_ATTR_RE = re.compile(
+    r'[\(\[]\s*(?:de|by|cover\s+by|tribute\s+to|originally\s+by)\s+["\']?[^"\'\)\]]+',
+    re.IGNORECASE,
+)
+_FEAT_IN_TITLE_RE = re.compile(r'\b(?:feat|ft|featuring|with)\b\.?\s+(.+)', re.IGNORECASE)
+_TITLE_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "and", "or", "for",
+    "feat", "ft", "featuring", "with", "vs", "ver", "version", "edit",
+})
+_TITLE_SEP_SPACE_RE = re.compile(r'[-–—_/]+')
+
+
+def _distinctive_words(text: str) -> list[str]:
+    """Extract normalized distinctive words from a title.
+
+    Replaces dashes/slashes/underscores with spaces so ``Bling-Bang-Bang-Born``
+    matches ``Bling Bang Bang Born``, while stripping apostrophes/periods so
+    ``God's`` == ``God’s`` == ``gods`` and ``G.O.A.T.`` == ``goat``.
+    """
+    if not text:
+        return []
+    s = unicodedata.normalize("NFC", text[:_MAX_STR_LEN]).lower()
+    s = _TITLE_SEP_SPACE_RE.sub(" ", s)
+    s = strip_punctuation(s, "")
+    tokens = [t for t in s.split() if t]
+    if not tokens:
+        return []
+    distinctive = [t for t in tokens if t not in _TITLE_STOPWORDS]
+    return distinctive or tokens
+
+
+def _word_matches(word: str, candidates: list[str]) -> bool:
+    """True if ``word`` matches a candidate word exactly or as a minor spelling variant."""
+    if word in candidates:
+        return True
+    if len(word) < 3:
+        return False
+    # Allow minor spelling/transliteration variants (e.g. colour/color, favourite/favorite)
+    # while rejecting unrelated words (jeene/hone=0.44, we/still=0.00).
+    for cand in candidates:
+        if len(cand) < 3:
+            continue
+        if abs(len(word) - len(cand)) <= 2 and _ratio(word, cand) >= 0.80:
+            return True
+    return False
+
+
+def _distinctive_words_missing(requested_song: str, raw_returned_title: str) -> str | None:
+    """Return the first distinctive word from ``requested_song`` missing in ``raw_returned_title``."""
+    req_words = _distinctive_words(requested_song)
+    ret_words = _distinctive_words(raw_returned_title)
+    if not req_words or not ret_words:
+        return None
+    # Joined equality handles spacing/hyphenation differences (e.g. "Bling Bang" vs "Blingbang").
+    if "".join(req_words) == "".join(ret_words):
+        return None
+    for rw in req_words:
+        if not _word_matches(rw, ret_words):
+            return rw
+    return None
+
+
+def _has_unrequested_variant(raw_returned_title: str, raw_requested_song: str) -> str | None:
+    """Return the matched unrequested variant/cover keyword if present in returned title."""
+    ret = (raw_returned_title or "").lower()
+    req = (raw_requested_song or "").lower()
+    # Explicit cover/attribution wrapper like `(De "Lisa")` or `(Cover by X)`
+    cover_m = _COVER_ATTR_RE.search(ret)
+    if cover_m and not _COVER_ATTR_RE.search(req):
+        return cover_m.group(0).strip()
+    for m in _UNREQUESTED_VARIANT_RE.finditer(ret):
+        word = m.group(0).lower()
+        norm_word = re.sub(r'\s+', ' ', word)
+        if norm_word not in re.sub(r'\s+', ' ', req) and norm_word.replace(' ', '') not in req.replace(' ', '').replace('-', ''):
+            return word
+    return None
+
+
+def _has_explicit_feat_in_title(req_artist: str, raw_returned_title: str) -> bool:
+    """True only when ``req_artist`` appears after an explicit feat./ft./featuring/with marker."""
+    m = _FEAT_IN_TITLE_RE.search(raw_returned_title or "")
+    if not m:
+        return False
+    return req_artist in normalize_string(m.group(1))
 
 
 def _is_subtitle_prefix(raw_returned: str, raw_requested: str) -> bool:
@@ -252,20 +385,50 @@ def validate_lyrics_match(
         or result.get("name") or result.get("trackName") or ""
     )
 
-    # ── Guard: no song title → trust fetcher ─────────────────────────────────
-    if not ret_song:
-        logger.warning(f"No title in result — trusting fetcher for '{requested_song}'")
-        return _ok("No title metadata — trusting fetcher", 1.0, 1.0,
-                   ret_artists, ret_song, False)
+    # ── Guard: unverifiable results are rejected ─────────────────────────────
+    if not ret_song or not ret_artists:
+        return _reject("Result has no title or artist to verify", ret_artists, ret_song)
 
-    # ── Cross-script bypass ───────────────────────────────────────────────────
-    # Latin request vs Gurmukhi/Devanagari/Arabic/Korean result → sim=0, bypass
-    req_non_latin = _has_non_latin(norm_req_song)
-    ret_non_latin = _has_non_latin(ret_song)
-    if req_non_latin != ret_non_latin:
-        logger.info(f"✓ Cross-script: '{requested_artist}-{requested_song}' → '{ret_artists}-{ret_song}'")
-        return _ok("Cross-script match — similarity bypassed", 1.0, 1.0,
-                   ret_artists, ret_song, True)
+    # ── Guard: unrequested covers / lofi / remix / slowed versions ───────────
+    unreq = _has_unrequested_variant(raw_ret_song, requested_song)
+    if unreq:
+        if not quiet:
+            logger.warning(f"✗ Rejected unrequested variant {unreq!r}: '{requested_artist}-{requested_song}' vs '{raw_ret_song}'")
+        return _reject(f"Unrequested variant/cover: {unreq}", ret_artists, ret_song)
+
+    # ── Slash-separated bilingual titles (e.g. "真夜中のドア/Stay With Me") ──
+    # If a slash-separated part matches the requested title in the same script,
+    # compare against that part (artist check below is still mandatory).
+    if ("/" in raw_ret_song or "／" in raw_ret_song) and "/" not in requested_song and "／" not in requested_song:
+        slash_parts = [p.strip() for p in re.split(r"[/／]+", raw_ret_song) if p.strip()]
+        if len(slash_parts) >= 2:
+            req_non_latin = _has_non_latin(norm_req_song)
+            for part in slash_parts:
+                norm_part = normalize_string(part)
+                if not norm_part or _has_non_latin(norm_part) != req_non_latin:
+                    continue
+                part_sim = get_similarity_ratio(norm_req_song, norm_part)
+                part_ext = _is_extension_suffix(norm_part, norm_req_song) or _is_subtitle_prefix(part, requested_song)
+                part_thresh = _adaptive_threshold(requested_song, threshold)
+                if (part_sim >= part_thresh or part_ext) and (
+                    part_ext or norm_req_song == norm_part or not _distinctive_words_missing(requested_song, part)
+                ):
+                    raw_ret_song = part
+                    ret_song = norm_part
+                    break
+
+    # ── Cross-script ──────────────────────────────────────────────────────────
+    # Titles in different scripts cannot be compared, so the artist must match.
+    if _has_non_latin(norm_req_song) != _has_non_latin(ret_song):
+        artist_min = _adaptive_threshold(requested_artist, threshold)
+        best = max(
+            (get_similarity_ratio(req, ret) for req in req_artists for ret in ret_artists),
+            default=0.0,
+        )
+        if best >= artist_min:
+            return _ok("Cross-script title, artist confirmed", best, 1.0,
+                       ret_artists, ret_song, True)
+        return _reject("Cross-script title and artist does not match", ret_artists, ret_song)
 
     # ── Adaptive thresholds ───────────────────────────────────────────────────
     song_thresh   = _adaptive_threshold(requested_song,   threshold)
@@ -282,44 +445,56 @@ def validate_lyrics_match(
     is_extension = is_known_ext or is_subtitle
 
     song_ok = song_sim >= song_thresh or is_extension
+    if song_ok and not is_extension and norm_req_song != ret_song:
+        missing_word = _distinctive_words_missing(requested_song, raw_ret_song)
+        if missing_word:
+            if not quiet:
+                logger.warning(
+                    f"✗ Rejected missing distinctive word {missing_word!r}: "
+                    f"'{requested_artist}-{requested_song}' vs '{raw_ret_song}'"
+                )
+            return _reject(f"Missing distinctive title word: {missing_word}", ret_artists, ret_song)
 
-    # ── Artist check ─────────────────────────────────────────────────────────
+    # ── Artist check (all credited artists & composers) ──────────────────────
+    credit_artists = _extract_credit_artists(result)
+    all_ret_artists = list(dict.fromkeys([*ret_artists, *credit_artists]))
     best_artist = 0.0
     found       = False
     method      = "None"
-    raw_ret_str = " ".join(ret_artists)
+    raw_ret_str = " ".join(all_ret_artists)
 
-    if not ret_artists:
+    if not all_ret_artists:
         # No artist metadata → song similarity alone decides
         found  = True
         method = "No artist metadata — song-only"
     else:
         for req in req_artists:
-            for ret in ret_artists:
+            for ret in all_ret_artists:
                 best_artist = max(best_artist, get_similarity_ratio(req, ret))
 
             # A: direct similarity
-            if any(get_similarity_ratio(req, ret) >= artist_thresh for ret in ret_artists):
+            if any(get_similarity_ratio(req, ret) >= artist_thresh for ret in all_ret_artists):
                 found = True
                 method = "Direct similarity"
                 break
 
-            # B: requested artist is a substring of returned artist string
+            # B: requested artist is a substring of returned artist/credit string
             if len(req) >= 3 and req in raw_ret_str:
                 found = True
                 method = "Substring match"
                 break
 
-            # C: requested artist appears in the song title (feat. annotation)
-            if len(req) >= 3 and req in ret_song:
+            # C: requested artist appears in the song title after explicit feat./ft./featuring/with
+            #    (never accept cover attributions like '(De "Lisa")').
+            if len(req) >= 3 and _has_explicit_feat_in_title(req, raw_ret_song):
                 found = True
                 method = "Featured in title"
                 break
 
-            # D: returned artist is a substring of the requested artist
+            # D: returned artist/credit is a substring of the requested artist
             #    (reversed collab: "21 Savage" in "21 Savage & Post Malone")
             norm_req_full = normalize_string(requested_artist)
-            if any(len(r) >= 3 and r in norm_req_full for r in ret_artists):
+            if any(len(r) >= 3 and r in norm_req_full for r in all_ret_artists):
                 found = True
                 method = "Reversed collab"
                 break
@@ -327,12 +502,6 @@ def validate_lyrics_match(
             # E: extension collab — returned title is requested title + feat./remix
             #    e.g. search "Rockstar" by "Post Malone", get title
             #    "Rockstar (feat. 21 Savage)" attributed to "21 Savage" only.
-            #    Accept IF: the title is genuinely an extension (prefix check)
-            #    AND the artist score is above a minimum plausibility threshold.
-            #    We use 0.20 minimum — this passes "post malone"↔"21 savage" (0.30)
-            #    but must also check that the artist fields aren't completely
-            #    unrelated (different genre/scene entirely).
-            #    Extra guard: reject if best_artist == 0 (totally different names)
             if is_known_ext and best_artist >= 0.20:
                 found = True
                 method = "Extension collab accepted"
@@ -365,6 +534,20 @@ def validate_lyrics_match(
         "returned_artists": ret_artists,
         "returned_song":    ret_song,
         "script_mismatch":  False,
+        "film_duration_fallback": (
+            not found
+            and song_ok
+            and _is_film_title(raw_ret_song)
+            and _exact_film_base_match(requested_song, raw_ret_song)
+        ),
+    }
+
+
+def _reject(reason, ret_artists, ret_song):
+    return {
+        "valid": False, "reason": reason, "artist_match": 0.0, "song_match": 0.0,
+        "returned_artists": ret_artists, "returned_song": ret_song,
+        "script_mismatch": False,
     }
 
 

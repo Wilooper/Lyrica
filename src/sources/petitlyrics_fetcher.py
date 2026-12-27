@@ -15,7 +15,7 @@ import html
 import logging
 import re
 
-from .base_fetcher import BaseFetcher, build_result
+from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
 
 logger = logging.getLogger("petitlyrics_fetcher")
 
@@ -49,6 +49,10 @@ class PetitLyricsFetcher(BaseFetcher):
             out.append({"id": lid, "title": html.unescape(_TAG_RE.sub("", title_html)).strip()})
             if len(out) >= _MAX_RESULTS:
                 break
+        if not out and looks_like_html_garbage(resp.text):
+            raise ProviderBadResponse("PetitLyrics returned HTML error page instead of search results")
+        if not out and resp.text.strip().startswith("{"):
+            raise ProviderBadResponse("PetitLyrics returned unexpected JSON instead of search HTML")
         return out
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
@@ -66,8 +70,10 @@ class PetitLyricsFetcher(BaseFetcher):
             plain = "\n".join(ln.strip() for ln in text.split("\n") if ln.strip()).strip()
             if not plain:
                 continue
+            if looks_like_html_garbage(plain):
+                raise ProviderBadResponse("PetitLyrics returned HTML garbage instead of lyrics")
             return build_result(
-                source="petitlyrics", artist=artist, title=song,
+                source="petitlyrics", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics=plain, has_timestamps=False,
                 song_id=cand["id"], strategy="candidate_dom",
             )

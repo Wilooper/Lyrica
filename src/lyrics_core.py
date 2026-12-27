@@ -192,25 +192,32 @@ def _negative_hit(raw_key: str, scopes) -> bool:
 def _miss_is_definitive(meta: dict) -> bool:
     """True only if every provider that was tried gave a clean answer.
 
-    Errors, quota/breaker skips, and fast-mode timeouts are transient; caching
-    them as "this tier is unavailable" would block retries for an hour.
+    Errors, quota/breaker skips, held/disabled providers, wrong-song rejections,
+    and fast-mode timeouts are transient or incomplete; caching them as
+    "this tier is unavailable" / "not found" would block retries for an hour.
     """
-    return not (meta.get("errors") or meta.get("skipped") or meta.get("timed_out"))
+    return not (
+        meta.get("errors")
+        or meta.get("skipped")
+        or meta.get("timed_out")
+        or meta.get("held")
+        or meta.get("rejected")
+    )
+
+
+# How long a tier upgrade may search before the cached lower tier is returned.
+_UPGRADE_TIMEOUT = float(os.getenv("LYRICA_UPGRADE_TIMEOUT", "8"))
 
 
 def _view_is_cacheable(wanted_tier: str, actual_tier: str | None, meta: dict | None) -> bool:
-    """Decide whether a rendered view may be cached under the requested tier.
+    """Only cache a view that delivered the requested tier.
 
-    A view that fell short of the requested tier only gets cached when the
-    shortfall is settled (served from cache, or every provider answered
-    cleanly). Caching a degraded view after a transient upstream failure would
-    pin the lower tier for the whole TTL even though the raw entry gets
-    upgraded on the next request.
+    A lower-tier view is cheap to rebuild from the raw cache, and the negative
+    cache already stops repeat upstream searches. Caching it would hide a later
+    upgrade for the whole TTL.
     """
-    if tier_rank(actual_tier) >= tier_rank(wanted_tier):
-        return True
-    meta = meta or {}
-    return meta.get("outcome") == "hit" or _miss_is_definitive(meta)
+    return tier_rank(actual_tier) >= tier_rank(wanted_tier)
+
 
 def _duration_matches(record: dict | None, expected_duration_ms: int | None) -> bool:
     if not expected_duration_ms or not record:
@@ -222,7 +229,7 @@ def _duration_matches(record: dict | None, expected_duration_ms: int | None) -> 
 
 
 def _source_matches(record: dict | None, sequence, pass_param: bool) -> bool:
-    if not pass_param or not sequence or not record:
+    if not sequence or not record:
         return True
     src = (record.get("source") or "").strip().lower()
     if not src:
@@ -298,6 +305,7 @@ def _trigger_background_upgrade(
                             word_level=word_level,
                             syllabus=syllabus,
                             meta=meta,
+                            min_tier=wanted,
                         ),
                         timeout=60,
                     )
@@ -358,15 +366,6 @@ async def _get_raw_lyrics_async(
         c_tier = cached_rec.get("tier") or "plain"
         if tier_rank(c_tier) >= tier_rank(wanted):
             return cached_rec["result"], c_tier, target_key, {"outcome": "hit"}
-        if allow_lower and not pass_param:
-            _trigger_background_upgrade(
-                artist, song, target_key, wanted,
-                timestamps=timestamps, sequence=sequence, fast_mode=fast_mode,
-                fast_timeout=fast_timeout, word_level=word_level, syllabus=syllabus,
-                background_tasks=background_tasks,
-            )
-            return cached_rec["result"], c_tier, target_key, {"outcome": "hit"}
-
     lower_tier_fallback = (cached_rec["result"], cached_rec.get("tier") or "plain") if (cached_rec and _source_matches(cached_rec, sequence, pass_param)) else None
     upgrade_marker = f"{target_key}:tier:{wanted}"
 
@@ -381,7 +380,8 @@ async def _get_raw_lyrics_async(
             return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
         return None, None, target_key, {"outcome": "not_found"}
 
-    async with singleflight.run_async(target_key, timeout=70.0) as leader:
+    flight_key = f"{target_key}:{wanted}:{sequence or ''}"
+    async with singleflight.run_async(flight_key, timeout=70.0) as leader:
         if not leader:
             rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
             rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
@@ -389,6 +389,8 @@ async def _get_raw_lyrics_async(
                 return rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}
             if await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
                 return None, None, target_key, {"outcome": "not_found"}
+            if lower_tier_fallback:
+                return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "incomplete"}
             return None, None, target_key, {"outcome": "incomplete"}
 
         rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
@@ -399,6 +401,9 @@ async def _get_raw_lyrics_async(
             return None, None, target_key, {"outcome": "not_found"}
 
         meta: dict = {}
+        fetch_kwargs = {}
+        if lower_tier_fallback:
+            fetch_kwargs["min_tier"] = wanted
         try:
             result = await asyncio.wait_for(
                 fetch_lyrics_controller(
@@ -413,10 +418,14 @@ async def _get_raw_lyrics_async(
                     syllabus=syllabus,
                     meta=meta,
                     expected_duration_ms=expected_duration_ms,
+                    **fetch_kwargs,
                 ),
-                timeout=60,
+                timeout=_UPGRADE_TIMEOUT if lower_tier_fallback else 60,
             )
         except asyncio.TimeoutError as exc:
+            if lower_tier_fallback:
+                meta["outcome"] = "incomplete"
+                return lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta
             raise TimeoutError("Request timed out - operation took too long") from exc
 
         if result is not None and not isinstance(result, dict):
@@ -432,7 +441,7 @@ async def _get_raw_lyrics_async(
             existing_pair = await load_raw_record_async(save_key)
             existing = existing_pair[0] if (existing_pair and not existing_pair[1]) else None
             if existing and tier_rank(existing.get("tier")) >= tier_rank(detected):
-                if not pass_param or _source_matches(existing, sequence, pass_param):
+                if _source_matches(existing, sequence, pass_param):
                     result, detected = existing["result"], existing.get("tier") or "plain"
             else:
                 try:
@@ -448,7 +457,14 @@ async def _get_raw_lyrics_async(
                 await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
             return result, detected, save_key, meta
 
-        if meta.get("outcome") == "not_found" and not lower_tier_fallback:
+        if (
+            meta.get("outcome") == "not_found"
+            and not lower_tier_fallback
+            and not pass_param
+            and not sequence
+            and bool(meta.get("not_found"))
+            and _miss_is_definitive(meta)
+        ):
             await asyncio.to_thread(negative_cache.set, _negative_key(target_key, neg_write_scope), "not_found")
         elif meta.get("outcome") == "error":
             logger.warning(

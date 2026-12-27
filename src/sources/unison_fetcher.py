@@ -110,10 +110,10 @@ class UnisonFetcher(BaseFetcher):
                 except (TypeError, ValueError):
                     cand_duration_ms = None
 
-            # Always report the provider's actual artist/title so verify_result() can catch mismatches.
-            ret_artist = str(pdata.get("artist") or cand.get("artist") or artist)
+            # Always report the provider's actual artist/title (never fall back to the request).
+            ret_artist = str(pdata.get("artist") or cand.get("artist") or "")
             ret_title = str(
-                pdata.get("song") or pdata.get("title") or cand.get("song") or cand.get("title") or song
+                pdata.get("song") or pdata.get("title") or cand.get("song") or cand.get("title") or ""
             )
             return build_result(
                 source="unison",
@@ -156,8 +156,8 @@ class UnisonFetcher(BaseFetcher):
             return None
         return build_result(
             source="unison",
-            artist=str(pdata.get("artist") or artist),
-            title=str(pdata.get("song") or pdata.get("title") or song),
+            artist=str(pdata.get("artist") or ""),
+            title=str(pdata.get("song") or pdata.get("title") or ""),
             lyrics=plain,
             has_timestamps=bool(timed),
             timed_lyrics=timed,

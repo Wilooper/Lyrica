@@ -1,0 +1,157 @@
+name: Manual v1/v2 Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      v1_ref:
+        description: "Git ref (branch/tag/SHA) for Lyrica v1 comparison"
+        required: false
+        default: "main"
+        type: string
+      deadline_seconds:
+        description: "v2 overall response deadline (seconds)"
+        required: false
+        default: "20"
+        type: string
+      songs_per_language:
+        description: "Songs per language to test (1-5)"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Compare v1 vs v2 Synced Benchmark (no publish)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout v2 (current ref)
+        uses: actions/checkout@v4
+        with:
+          path: v2
+
+      - name: Checkout v1 (comparison ref)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.v1_ref }}
+          path: v1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install v1 and v2 dependencies in separate venvs
+        run: |
+          python -m venv .venv-v1
+          .venv-v1/bin/pip install --upgrade pip
+          .venv-v1/bin/pip install -r v1/requirements.txt httpx
+
+          python -m venv .venv-v2
+          .venv-v2/bin/pip install --upgrade pip
+          .venv-v2/bin/pip install -r v2/requirements.txt
+
+      - name: Run paced v1 vs v2 benchmark and write report
+        env:
+          DEADLINE_SECONDS: ${{ inputs.deadline_seconds }}
+          SONGS_PER_LANG: ${{ inputs.songs_per_language }}
+        run: |
+          .venv-v2/bin/python - <<'PY'
+          import os, subprocess, tempfile, time
+          from collections import Counter
+          from pathlib import Path
+          import httpx
+
+          deadline = os.getenv("DEADLINE_SECONDS", "20")
+          per_lang = max(1, min(5, int(os.getenv("SONGS_PER_LANG", "5"))))
+          client_timeout = float(deadline) + 5.0
+
+          CATALOG = {
+              "English": [("Coldplay", "Yellow"), ("Adele", "Hello"), ("Ed Sheeran", "Shape of You"), ("Queen", "Bohemian Rhapsody"), ("Billie Eilish", "Bad Guy")],
+              "Hindi": [("Arijit Singh", "Palat"), ("Arijit Singh", "Channa Mereya"), ("Atif Aslam", "Tera Hone Laga Hoon"), ("Vishal Mishra", "Kaise Hua"), ("Darshan Raval", "Tera Zikr")],
+              "Punjabi": [("Diljit Dosanjh", "Lover"), ("Shubh", "We Rollin"), ("AP Dhillon", "Excuses"), ("Sidhu Moose Wala", "295"), ("Karan Aujla", "Softly")],
+              "Korean": [("BTS", "Dynamite"), ("BLACKPINK", "How You Like That"), ("NewJeans", "Ditto"), ("Stray Kids", "God's Menu"), ("IVE", "LOVE DIVE")],
+              "Japanese": [("Kenshi Yonezu", "Lemon"), ("YOASOBI", "Idol"), ("LiSA", "Gurenge"), ("Creepy Nuts", "Bling-Bang-Bang-Born"), ("Hikaru Utada", "First Love")],
+          }
+
+          def wait_ready(url: str) -> bool:
+              for _ in range(60):
+                  try:
+                      if httpx.get(url, timeout=2).status_code == 200:
+                          return True
+                  except Exception:
+                      time.sleep(0.5)
+              return False
+
+          def query(base: str, artist: str, song: str) -> tuple[str, str, int, str]:
+              t0 = time.perf_counter()
+              try:
+                  r = httpx.get(f"{base}/lyrics/", params={"artist": artist, "song": song, "timestamps": "true"}, timeout=client_timeout)
+                  ms = int((time.perf_counter() - t0) * 1000)
+                  j = r.json() if r.status_code == 200 else {}
+                  d = (j.get("data") or {}) if j.get("status") == "success" else {}
+                  src = d.get("source") or "-"
+                  sync = d.get("sync_type") or r.headers.get("X-Cache-Tier") or ("line" if d.get("timed_lyrics") else ("plain" if d else "-"))
+                  status = "OK" if d else f"MISS({r.status_code})"
+                  return src, sync, ms, status
+              except httpx.TimeoutException:
+                  return "-", "-", int((time.perf_counter() - t0) * 1000), "TMOUT"
+
+          def pct(vals: list[int], q: float) -> int:
+              if not vals:
+                  return 0
+              s = sorted(vals)
+              return s[min(len(s) - 1, int(len(s) * q))]
+
+          tmp_v1 = tempfile.mkdtemp(prefix="lyrica_ci_v1_")
+          tmp_v2 = tempfile.mkdtemp(prefix="lyrica_ci_v2_")
+          env_v1 = {**os.environ, "PORT": "7861", "CACHE_DIR": tmp_v1, "LYRICA_DATA_DIR": tmp_v1, "LYRICA_RATELIMIT_ENABLED": "false", "RATELIMIT_ENABLED": "false", "LOG_LEVEL": "ERROR"}
+          env_v2 = {**os.environ, "PORT": "7862", "CACHE_DIR": tmp_v2, "LYRICA_DATA_DIR": tmp_v2, "LYRICA_PROFILE": "low", "WEB_CONCURRENCY": "1", "LYRICA_RATELIMIT_ENABLED": "false", "LYRICA_RESPONSE_DEADLINE_SECONDS": deadline, "LOG_LEVEL": "ERROR"}
+
+          p1 = subprocess.Popen([str(Path(".venv-v1/bin/python").resolve()), "run.py"], cwd="v1", env=env_v1, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          p2 = subprocess.Popen([str(Path(".venv-v2/bin/python").resolve()), "run.py"], cwd="v2", env=env_v2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          try:
+              ok1 = wait_ready("http://127.0.0.1:7861/health")
+              ok2 = wait_ready("http://127.0.0.1:7862/health")
+              if not (ok1 and ok2):
+                  raise RuntimeError(f"Servers failed to start: v1={ok1}, v2={ok2}")
+
+              rows, o1, o2, s1, s2, t1, t2 = [], Counter(), Counter(), Counter(), Counter(), [], []
+              for lang, songs in CATALOG.items():
+                  for artist, song in songs[:per_lang]:
+                      src1, syn1, ms1, st1 = query("http://127.0.0.1:7861", artist, song)
+                      time.sleep(0.5)
+                      src2, syn2, ms2, st2 = query("http://127.0.0.1:7862", artist, song)
+                      time.sleep(0.5)
+                      o1[st1] += 1; s1[syn1] += 1; t1.append(ms1)
+                      o2[st2] += 1; s2[syn2] += 1; t2.append(ms2)
+                      rows.append(f"| {lang} | {artist} — {song} | {src1} | {syn1} | {ms1}ms | {st1} | {src2} | {syn2} | {ms2}ms | {st2} |")
+
+              report = [
+                  "# Manual v1 vs v2 Synced Benchmark Report\n",
+                  f"- **Deadline (v2):** `{deadline}s` | **Client timeout:** `{client_timeout}s`",
+                  f"- **v1:** outcomes=`{dict(o1)}`, syncs=`{dict(s1)}`, p50=`{pct(t1, 0.5)}ms`, p95=`{pct(t1, 0.95)}ms`",
+                  f"- **v2:** outcomes=`{dict(o2)}`, syncs=`{dict(s2)}`, p50=`{pct(t2, 0.5)}ms`, p95=`{pct(t2, 0.95)}ms`\n",
+                  "| Language | Song | v1 Src | v1 Sync | v1 Time | v1 Status | v2 Src | v2 Sync | v2 Time | v2 Status |",
+                  "|----------|------|--------|---------|---------|-----------|--------|---------|---------|-----------|",
+                  *rows,
+              ]
+              Path("benchmark_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+              print("\n".join(report))
+          finally:
+              for p in (p1, p2):
+                  p.terminate()
+                  try:
+                      p.wait(timeout=5)
+                  except Exception:
+                      p.kill()
+          PY
+
+      - name: Upload benchmark report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyrica-v1-vs-v2-benchmark-report
+          path: benchmark_report.md
+          retention-days: 14

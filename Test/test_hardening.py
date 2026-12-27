@@ -48,7 +48,7 @@ def test_invalid_integer_params_do_not_500(client):
 
 
 def test_oversized_input_is_rejected(client):
-    response = client.get("/lyrics/?artist=" + ("a" * 500) + "&song=x")
+    response = client.get("/v2/lyrics?artist=" + ("a" * 500) + "&song=x")
     assert response.status_code == 400
     assert "at most" in response.get_json()["error"]["message"]
 
@@ -63,7 +63,7 @@ def test_admin_cache_clear_is_post_only(client):
 
 
 def test_suggestion_endpoint_removed(client):
-    assert client.get("/suggestion?q=test").status_code == 404
+    assert client.get("/suggestion?q=test").status_code == 410
 
 
 def test_clear_cache_clears_auxiliary_caches():

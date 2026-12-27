@@ -28,12 +28,11 @@ services:
       TRUST_PROXY: "${TRUST_PROXY:-1}"
     volumes:
       - lyrica-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:7860/health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 15s
-      retries: 3
+      # Optional: mount a host .lyrica.config read-only when present.
+      # Commented out by default so `docker compose up` succeeds without the file.
+      # Environment variables always override .lyrica.config values.
+      # - ./.lyrica.config:/app/.lyrica.config:ro
+    # Inherits Dockerfile's stdlib Python HEALTHCHECK (the slim image omits curl).
     security_opt:
       - no-new-privileges:true
     read_only: true

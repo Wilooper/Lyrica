@@ -35,7 +35,6 @@ from .base_fetcher import (
     ProviderRateLimited,
     ProviderTimeout,
     _parse_retry_after,
-    get_http_client,
     parse_lrc,
 )
 
@@ -121,22 +120,19 @@ class LRCLIBFetcher(BaseFetcher):
         word-timed lyrics from the Lyricsfile when the record has them.
         """
         logger.info("LRCLIB: fetching '%s – %s' (timestamps=%s, word=%s)", artist, song, timestamps, word_level)
-        if proxy:
-            async with httpx.AsyncClient(
-                proxy=proxy,
-                timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=2.0),
-                headers={"User-Agent": _UA},
-                follow_redirects=True,
-            ) as client:
-                return await self._fetch_with_client(client, artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
-        return await self._fetch_with_client(get_http_client(), artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
+        return await self._fetch_with_client(None, artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
 
-    async def _get(self, client: httpx.AsyncClient, params: dict) -> dict | None:
+    async def _get(self, client: httpx.AsyncClient | None, params: dict) -> dict | None:
         """GET /api/get with one cheap retry for flaky keep-alive connections."""
         last_err: ProviderError | None = None
         for attempt in range(2):
             try:
-                response = await client.get(LRCLIB_API_URL, params=params)
+                response = await self.http_get(
+                    LRCLIB_API_URL,
+                    params=params,
+                    headers={"User-Agent": _UA},
+                    allow_404=True,
+                )
                 if response.status_code == 200:
                     data = response.json()
                     return data if isinstance(data, dict) else None
@@ -162,11 +158,13 @@ class LRCLIBFetcher(BaseFetcher):
             raise last_err
         return None
 
-    async def _search(self, client: httpx.AsyncClient, artist: str, song: str) -> list:
+    async def _search(self, client: httpx.AsyncClient | None, artist: str, song: str) -> list:
         try:
-            response = await client.get(
+            response = await self.http_get(
                 _LRCLIB_SEARCH,
                 params={"track_name": song, "artist_name": artist},
+                headers={"User-Agent": _UA},
+                allow_404=True,
             )
             if response.status_code in (400, 404):
                 return []
@@ -214,7 +212,7 @@ class LRCLIBFetcher(BaseFetcher):
 
     async def _from_search(
         self,
-        client: httpx.AsyncClient,
+        client: httpx.AsyncClient | None,
         artist: str,
         song: str,
         duration_ms: int | None,
@@ -254,7 +252,7 @@ class LRCLIBFetcher(BaseFetcher):
 
     async def _fetch_with_client(
         self,
-        client: httpx.AsyncClient,
+        client: httpx.AsyncClient | None,
         artist: str,
         song: str,
         timestamps: bool,

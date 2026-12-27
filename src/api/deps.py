@@ -7,6 +7,7 @@ dependency. For strict multi-worker limits, enforce limits at the reverse proxy.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 import threading
@@ -15,7 +16,14 @@ from collections import deque
 
 from fastapi import HTTPException, Request, Response
 
-_LIMIT = int(os.getenv("LYRICA_RATELIMIT_LIMIT", "15"))
+
+def _compute_default_limit(env: str | None = None) -> int:
+    """v1 defaults: 60 per minute in production, 15 otherwise."""
+    value = (os.getenv("LYRICA_ENV", "") if env is None else env).strip().lower()
+    return 60 if value == "production" else 15
+
+
+_LIMIT = int(os.getenv("LYRICA_RATELIMIT_LIMIT", str(_compute_default_limit())))
 _WINDOW = int(os.getenv("LYRICA_RATELIMIT_WINDOW", "60"))
 _MAX_BUCKETS = max(100, int(os.getenv("LYRICA_RATELIMIT_MAX_BUCKETS", "10000")))
 _MAX_KEY_LEN = 64
@@ -84,6 +92,51 @@ def _client_key(request: Request) -> str:
     return _normalize_ip_key(peer)
 
 
+def client_country(request: Request, default: str = "US") -> str:
+    """Return CF-IPCountry ONLY when the direct peer is a trusted proxy."""
+    peer = (request.client.host if request.client else "") or ""
+    if not _is_trusted_proxy(peer):
+        return default
+    raw = (request.headers.get("cf-ipcountry") or "").strip().upper()
+    if len(raw) == 2 and raw.isalpha():
+        return raw
+    return default
+
+
+def _get_redis_client():
+    """Return the shared Redis client if connected, else None."""
+    try:
+        from src.cache import get_redis_client
+
+        return get_redis_client()
+    except Exception:
+        return None
+
+
+def _check_redis_limit(
+    redis_cli, key: str, now: float, window: int, limit: int
+) -> tuple[bool, int, int, int] | None:
+    """Check rate limit in Redis (sync; run via asyncio.to_thread).
+
+    Returns ``(allowed, remaining, reset, retry_after)`` or ``None`` on error
+    so callers fail open to the in-process sliding window.
+    """
+    bucket = int(now // window)
+    rkey = f"lyrica:rl:{key}:{bucket}"
+    reset = (bucket + 1) * window
+    try:
+        pipe = redis_cli.pipeline()
+        pipe.incr(rkey)
+        pipe.expire(rkey, window + 1)
+        count = int(pipe.execute()[0])
+        if count > limit:
+            retry = max(1, int(reset - now))
+            return (False, 0, reset, retry)
+        return (True, max(0, limit - count), reset, 0)
+    except Exception:
+        return None
+
+
 def _evict_expired_buckets_locked(cutoff: float) -> None:
     stale = [k for k, dq in _buckets.items() if not dq or dq[-1] <= cutoff]
     for k in stale:
@@ -93,12 +146,34 @@ def _evict_expired_buckets_locked(cutoff: float) -> None:
 
 
 async def rate_limit(request: Request, response: Response) -> None:
-    """Sliding-window limiter. No-op when disabled (e.g. parity runs)."""
+    """Redis-backed (optional) or in-process sliding-window limiter."""
     global _ops_since_evict
     if not _ENABLED:
         return
     key = _client_key(request)
     now = time.time()
+
+    redis_cli = _get_redis_client()
+    if redis_cli is not None:
+        res = await asyncio.to_thread(_check_redis_limit, redis_cli, key, now, _WINDOW, _LIMIT)
+        if res is not None:
+            allowed, remaining, reset, retry = res
+            if not allowed:
+                raise HTTPException(
+                    status_code=429,
+                    headers={
+                        "Retry-After": str(retry),
+                        "X-RateLimit-Limit": str(_LIMIT),
+                        "X-RateLimit-Remaining": "0",
+                        "X-RateLimit-Reset": str(reset),
+                    },
+                    detail={"message": f"Rate limit exceeded. Please wait {retry} seconds before retrying."},
+                )
+            response.headers["X-RateLimit-Limit"] = str(_LIMIT)
+            response.headers["X-RateLimit-Remaining"] = str(remaining)
+            response.headers["X-RateLimit-Reset"] = str(reset)
+            return
+
     cutoff = now - _WINDOW
     with _lock:
         _ops_since_evict += 1
