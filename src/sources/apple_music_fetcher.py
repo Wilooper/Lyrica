@@ -984,8 +984,8 @@ class AppleMusicFetcher(BaseFetcher):
 
             result = build_result(
                 source="apple_music",
-                artist=matched_song.get("artistName", artist) if matched_song else artist,
-                title=matched_song.get("name", song) if matched_song else song,
+                artist=str(matched_song.get("artistName") or "") if matched_song else "",
+                title=str(matched_song.get("name") or "") if matched_song else "",
                 lyrics=plain_text,
                 timed_lyrics=timed_lyrics if timestamps else None,
                 has_timestamps=bool(timed_lyrics),

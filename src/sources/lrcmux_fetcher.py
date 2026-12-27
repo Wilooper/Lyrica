@@ -100,17 +100,17 @@ class LrcmuxFetcher(BaseFetcher):
 
         track_info = data.get("track") or {}
         meta = data.get("meta") or {}
-        metadata_echoed = not bool(track_info.get("artist")) or not bool(track_info.get("title"))
-
+        ret_artist = str(track_info.get("artist") or "")
+        ret_title = str(track_info.get("title") or "")
         extra: dict = {}
-        if metadata_echoed:
-            extra["metadata_echoed"] = True
+        if not ret_artist or not ret_title:
+            extra["metadata_echoed"] = False
             extra["unverified_metadata"] = True
 
         result = build_result(
             source="lrcmux",
-            artist=track_info.get("artist") or artist,
-            title=track_info.get("title") or song,
+            artist=ret_artist,
+            title=ret_title,
             lyrics=plain_lyrics,
             timed_lyrics=use_timed,
             has_timestamps=bool(use_timed),

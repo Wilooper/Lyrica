@@ -359,7 +359,9 @@ def test_echoed_metadata_lrcmux():
     with patch.object(fetcher, "http_get", new_callable=AsyncMock, return_value=resp_missing):
         res_echoed = asyncio.run(fetcher.fetch("Adele", "Hello"))
     assert res_echoed is not None
-    assert res_echoed.get("metadata_echoed") is True
+    assert res_echoed["artist"] == ""
+    assert res_echoed["title"] == ""
+    assert res_echoed.get("metadata_echoed") is False
     assert res_echoed.get("unverified_metadata") is True
 
     resp_present = MagicMock(

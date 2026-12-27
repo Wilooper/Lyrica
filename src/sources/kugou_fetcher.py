@@ -312,8 +312,8 @@ class KugouFetcher(BaseFetcher):
 
         return build_result(
             source="kugou",
-            artist=str(cand.get("artist") or artist),
-            title=str(cand.get("title") or song),
+            artist=str(cand.get("artist") or ""),
+            title=str(cand.get("title") or ""),
             lyrics=plain_text,
             has_timestamps=bool(timed_lines),
             timed_lyrics=[
