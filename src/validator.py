@@ -187,7 +187,7 @@ _SUBTITLE_SEP_RE = re.compile(r'^\s*(?:[-–—:]|\(|\[)')
 
 _UNREQUESTED_VARIANT_RE = re.compile(
     r'\b(?:lofi|lo[\s-]?fi|remix|slowed|reverb|mashup|nightcore|sped\s+up|karaoke|'
-    r'instrumental|cover|tribute|8d|originally\s+by|in\s+the\s+style\s+of|made\s+famous\s+by)\b',
+    r'instrumental|cover|tribute|reprise[sd]?|8d|originally\s+by|in\s+the\s+style\s+of|made\s+famous\s+by)\b',
     re.IGNORECASE,
 )
 _COVER_ATTR_RE = re.compile(

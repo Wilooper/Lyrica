@@ -40,6 +40,8 @@ def test_cover_artist_de_lisa_rejected_85():
         "Tera Hone Laga Hoon (Remix)",
         "Tera Hone Laga Hoon (Slowed + Reverb)",
         "Tera Hone Laga Hoon (Cover)",
+        "Ilahi (Reprise)",
+        "Ilahi (Reprised Version)",
     ],
 )
 def test_unrequested_lofi_remix_cover_rejected_30(ret_title):
@@ -51,6 +53,29 @@ def test_unrequested_lofi_remix_cover_rejected_30(ret_title):
     }
     v = verify_result("Atif Aslam", "Tera Hone Laga Hoon", res)
     assert v["accepted"] is False
+
+
+def test_requested_reprise_is_still_allowed():
+    res = {
+        "source": "lrc_red",
+        "artist": "Pritam",
+        "title": "Ilahi (Reprise)",
+        "lyrics": "Shaam ki tarah dhal jaaye\nAankhon mein tera nasha chhaye",
+    }
+    m = validate_lyrics_match("Pritam", "Ilahi (Reprise)", res)
+    assert m["valid"] is True
+
+
+def test_unrequested_reprise_rejected_37():
+    res = {
+        "source": "lrc_red",
+        "artist": "Pritam",
+        "title": "Ilahi (Reprise)",
+        "lyrics": "Shaam ki tarah dhal jaaye\nAankhon mein tera nasha chhaye",
+    }
+    v = verify_result("Pritam", "Ilahi", res)
+    assert v["accepted"] is False
+    assert "reprise" in v["reason"].lower()
 
 
 def test_requested_remix_is_still_allowed():

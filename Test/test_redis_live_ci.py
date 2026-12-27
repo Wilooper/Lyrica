@@ -53,6 +53,34 @@ def test_redis_paused_or_unreachable_fails_open():
     finally:
         dead.close()
 
+    # Verify rate_limit() falls back to in-memory sliding window and still returns 429.
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+
+    orig_enabled, orig_limit, orig_window = deps._ENABLED, deps._LIMIT, deps._WINDOW
+    orig_get_cli = deps._get_redis_client
+    dead2 = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.3, socket_timeout=0.3)
+    deps._ENABLED = True
+    deps._LIMIT = 2
+    deps._WINDOW = 60
+    deps._get_redis_client = lambda: dead2  # type: ignore[assignment]
+    with deps._lock:
+        deps._buckets.clear()
+    try:
+        req = SimpleNamespace(client=SimpleNamespace(host="198.51.100.77"), headers={})
+        asyncio.run(deps.rate_limit(req, SimpleNamespace(headers={})))
+        asyncio.run(deps.rate_limit(req, SimpleNamespace(headers={})))
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(deps.rate_limit(req, SimpleNamespace(headers={})))
+        assert exc.value.status_code == 429
+    finally:
+        dead2.close()
+        deps._ENABLED, deps._LIMIT, deps._WINDOW = orig_enabled, orig_limit, orig_window
+        deps._get_redis_client = orig_get_cli  # type: ignore[assignment]
+        with deps._lock:
+            deps._buckets.clear()
+
     # Provider store must also fail open rather than raise.
     orig_client = provider_store._redis
     provider_store._redis = lambda: None  # type: ignore[assignment]
