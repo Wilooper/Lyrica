@@ -78,7 +78,7 @@ class GenieFetcher(BaseFetcher):
             if not text:
                 continue
             return build_result(
-                source="genie", artist=artist, title=song,
+                source="genie", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics=text, has_timestamps=False,
                 song_id=cand["id"], strategy="candidate_dom",
             )

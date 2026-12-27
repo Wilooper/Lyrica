@@ -15,7 +15,9 @@ from collections import deque
 
 from fastapi import HTTPException, Request, Response
 
-_LIMIT = int(os.getenv("LYRICA_RATELIMIT_LIMIT", "15"))
+# v1 defaults: 60 per minute in production, 15 otherwise.
+_DEFAULT_LIMIT = "60" if os.getenv("LYRICA_ENV", "").strip().lower() == "production" else "15"
+_LIMIT = int(os.getenv("LYRICA_RATELIMIT_LIMIT", _DEFAULT_LIMIT))
 _WINDOW = int(os.getenv("LYRICA_RATELIMIT_WINDOW", "60"))
 _MAX_BUCKETS = max(100, int(os.getenv("LYRICA_RATELIMIT_MAX_BUCKETS", "10000")))
 _MAX_KEY_LEN = 64

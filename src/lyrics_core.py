@@ -198,19 +198,19 @@ def _miss_is_definitive(meta: dict) -> bool:
     return not (meta.get("errors") or meta.get("skipped") or meta.get("timed_out"))
 
 
-def _view_is_cacheable(wanted_tier: str, actual_tier: str | None, meta: dict | None) -> bool:
-    """Decide whether a rendered view may be cached under the requested tier.
+# How long a tier upgrade may search before the cached lower tier is returned.
+_UPGRADE_TIMEOUT = float(os.getenv("LYRICA_UPGRADE_TIMEOUT", "8"))
 
-    A view that fell short of the requested tier only gets cached when the
-    shortfall is settled (served from cache, or every provider answered
-    cleanly). Caching a degraded view after a transient upstream failure would
-    pin the lower tier for the whole TTL even though the raw entry gets
-    upgraded on the next request.
+
+def _view_is_cacheable(wanted_tier: str, actual_tier: str | None, meta: dict | None) -> bool:
+    """Only cache a view that delivered the requested tier.
+
+    A lower-tier view is cheap to rebuild from the raw cache, and the negative
+    cache already stops repeat upstream searches. Caching it would hide a later
+    upgrade for the whole TTL.
     """
-    if tier_rank(actual_tier) >= tier_rank(wanted_tier):
-        return True
-    meta = meta or {}
-    return meta.get("outcome") == "hit" or _miss_is_definitive(meta)
+    return tier_rank(actual_tier) >= tier_rank(wanted_tier)
+
 
 def _duration_matches(record: dict | None, expected_duration_ms: int | None) -> bool:
     if not expected_duration_ms or not record:
@@ -358,15 +358,6 @@ async def _get_raw_lyrics_async(
         c_tier = cached_rec.get("tier") or "plain"
         if tier_rank(c_tier) >= tier_rank(wanted):
             return cached_rec["result"], c_tier, target_key, {"outcome": "hit"}
-        if allow_lower and not pass_param:
-            _trigger_background_upgrade(
-                artist, song, target_key, wanted,
-                timestamps=timestamps, sequence=sequence, fast_mode=fast_mode,
-                fast_timeout=fast_timeout, word_level=word_level, syllabus=syllabus,
-                background_tasks=background_tasks,
-            )
-            return cached_rec["result"], c_tier, target_key, {"outcome": "hit"}
-
     lower_tier_fallback = (cached_rec["result"], cached_rec.get("tier") or "plain") if (cached_rec and _source_matches(cached_rec, sequence, pass_param)) else None
     upgrade_marker = f"{target_key}:tier:{wanted}"
 
@@ -381,7 +372,8 @@ async def _get_raw_lyrics_async(
             return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
         return None, None, target_key, {"outcome": "not_found"}
 
-    async with singleflight.run_async(target_key, timeout=70.0) as leader:
+    flight_key = f"{target_key}:{wanted}:{sequence or ''}"
+    async with singleflight.run_async(flight_key, timeout=70.0) as leader:
         if not leader:
             rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
             rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
@@ -389,6 +381,8 @@ async def _get_raw_lyrics_async(
                 return rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}
             if await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
                 return None, None, target_key, {"outcome": "not_found"}
+            if lower_tier_fallback:
+                return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "incomplete"}
             return None, None, target_key, {"outcome": "incomplete"}
 
         rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
@@ -414,9 +408,12 @@ async def _get_raw_lyrics_async(
                     meta=meta,
                     expected_duration_ms=expected_duration_ms,
                 ),
-                timeout=60,
+                timeout=_UPGRADE_TIMEOUT if lower_tier_fallback else 60,
             )
         except asyncio.TimeoutError as exc:
+            if lower_tier_fallback:
+                meta["outcome"] = "incomplete"
+                return lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta
             raise TimeoutError("Request timed out - operation took too long") from exc
 
         if result is not None and not isinstance(result, dict):

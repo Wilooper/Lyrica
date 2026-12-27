@@ -32,6 +32,7 @@ Architecture
 
 import re
 import unicodedata
+from src.core.normalizer import strip_punctuation
 from src.logger import get_logger
 
 try:  # rapidfuzz is a small wheel and ~5-10x faster than difflib
@@ -104,7 +105,7 @@ def normalize_string(text: str) -> str:
     if not text:
         return ""
     text = unicodedata.normalize("NFC", text[:_MAX_STR_LEN])
-    text = re.sub(r"[^\w\s]", "", text, flags=re.UNICODE)
+    text = strip_punctuation(text, "")
     text = re.sub(r"\s+", " ", text)
     return text.lower().strip()
 
@@ -252,20 +253,22 @@ def validate_lyrics_match(
         or result.get("name") or result.get("trackName") or ""
     )
 
-    # ── Guard: no song title → trust fetcher ─────────────────────────────────
-    if not ret_song:
-        logger.warning(f"No title in result — trusting fetcher for '{requested_song}'")
-        return _ok("No title metadata — trusting fetcher", 1.0, 1.0,
-                   ret_artists, ret_song, False)
+    # ── Guard: unverifiable results are rejected ─────────────────────────────
+    if not ret_song or not ret_artists:
+        return _reject("Result has no title or artist to verify", ret_artists, ret_song)
 
-    # ── Cross-script bypass ───────────────────────────────────────────────────
-    # Latin request vs Gurmukhi/Devanagari/Arabic/Korean result → sim=0, bypass
-    req_non_latin = _has_non_latin(norm_req_song)
-    ret_non_latin = _has_non_latin(ret_song)
-    if req_non_latin != ret_non_latin:
-        logger.info(f"✓ Cross-script: '{requested_artist}-{requested_song}' → '{ret_artists}-{ret_song}'")
-        return _ok("Cross-script match — similarity bypassed", 1.0, 1.0,
-                   ret_artists, ret_song, True)
+    # ── Cross-script ──────────────────────────────────────────────────────────
+    # Titles in different scripts cannot be compared, so the artist must match.
+    if _has_non_latin(norm_req_song) != _has_non_latin(ret_song):
+        artist_min = _adaptive_threshold(requested_artist, threshold)
+        best = max(
+            (get_similarity_ratio(req, ret) for req in req_artists for ret in ret_artists),
+            default=0.0,
+        )
+        if best >= artist_min:
+            return _ok("Cross-script title, artist confirmed", best, 1.0,
+                       ret_artists, ret_song, True)
+        return _reject("Cross-script title and artist does not match", ret_artists, ret_song)
 
     # ── Adaptive thresholds ───────────────────────────────────────────────────
     song_thresh   = _adaptive_threshold(requested_song,   threshold)
@@ -365,6 +368,14 @@ def validate_lyrics_match(
         "returned_artists": ret_artists,
         "returned_song":    ret_song,
         "script_mismatch":  False,
+    }
+
+
+def _reject(reason, ret_artists, ret_song):
+    return {
+        "valid": False, "reason": reason, "artist_match": 0.0, "song_match": 0.0,
+        "returned_artists": ret_artists, "returned_song": ret_song,
+        "script_mismatch": False,
     }
 
 

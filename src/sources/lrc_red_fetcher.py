@@ -107,7 +107,7 @@ class LrcRedFetcher(BaseFetcher):
                     duration_ms = None
 
             return build_result(
-                source="lrc_red", artist=artist, title=song, lyrics=plain_text,
+                source="lrc_red", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "", lyrics=plain_text,
                 has_timestamps=bool(timed), timed_lyrics=timed or None,
                 duration_ms=duration_ms, album=cand.get("album"), song_id=isrc,
                 strategy="candidate_network",

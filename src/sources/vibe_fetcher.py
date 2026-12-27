@@ -117,7 +117,7 @@ class VibeFetcher(BaseFetcher):
             if not timed:
                 continue
             return build_result(
-                source="vibe", artist=artist, title=song,
+                source="vibe", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics="\n".join(t["text"] for t in timed),
                 has_timestamps=True, timed_lyrics=timed,
                 song_id=cand["id"], strategy="candidate_network",

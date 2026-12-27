@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src import __version__
+from src.api import legacy as legacy_api
 from src.api import admin as admin_api
 from src.api import catalog as catalog_api
 from src.api import home as home_api
@@ -210,7 +211,8 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
-    cors_raw = os.getenv("LYRICA_CORS_ORIGINS", "").strip()
+    # v1 allowed every origin unless CORS_ORIGINS said otherwise.
+    cors_raw = (os.getenv("LYRICA_CORS_ORIGINS") or os.getenv("CORS_ORIGINS") or "*").strip()
     if cors_raw:
         from fastapi.middleware.cors import CORSMiddleware
         origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
@@ -220,10 +222,12 @@ def create_app() -> FastAPI:
                 allow_origins=origins,
                 allow_methods=["GET", "POST", "OPTIONS"],
                 allow_headers=["*"],
+                expose_headers=["Retry-After", "X-Request-ID"],
             )
 
     app.include_router(meta_api.router)
     app.include_router(lyrics_api.router)
+    app.include_router(legacy_api.router)
     app.include_router(misc_api.router)
     app.include_router(admin_api.router)
     app.include_router(catalog_api.router)

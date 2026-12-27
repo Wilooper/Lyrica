@@ -67,7 +67,7 @@ class PetitLyricsFetcher(BaseFetcher):
             if not plain:
                 continue
             return build_result(
-                source="petitlyrics", artist=artist, title=song,
+                source="petitlyrics", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
                 lyrics=plain, has_timestamps=False,
                 song_id=cand["id"], strategy="candidate_dom",
             )

@@ -201,7 +201,7 @@ class YTMusicFetcher(BaseFetcher):
             if not plain:
                 continue
             return build_result(
-                source="ytmusic", artist=artist, title=song, lyrics=plain,
+                source="ytmusic", artist=cand.get("artist") or "", title=cand.get("title") or "", lyrics=plain,
                 has_timestamps=bool(timed), timed_lyrics=timed,
                 videoId=cand["videoId"], strategy="candidate_network",
             )

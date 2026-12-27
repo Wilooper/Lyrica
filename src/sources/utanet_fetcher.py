@@ -182,8 +182,8 @@ class UtanetFetcher(BaseFetcher):
 
         return build_result(
             source="melon",
-            artist=artist,
-            title=song,
+            artist=cand.get("artist") or "",
+            title=cand.get("title") or "",
             lyrics=plain_text,
             has_timestamps=False,
             timed_lyrics=None,

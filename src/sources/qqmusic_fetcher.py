@@ -101,7 +101,7 @@ class QQMusicFetcher(BaseFetcher):
             if not plain:
                 continue
             return build_result(
-                source="qqmusic", artist=artist, title=song, lyrics=plain,
+                source="qqmusic", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "", lyrics=plain,
                 has_timestamps=bool(timed), timed_lyrics=timed or None,
                 duration_ms=cand.get("duration_ms"), song_id=cand["mid"],
                 album=cand.get("album") or None, strategy="candidate_network",

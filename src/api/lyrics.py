@@ -212,8 +212,6 @@ _LYRICS_RESPONSES: dict[int | str, dict[str, Any]] = {
     responses=_LYRICS_RESPONSES,
     dependencies=[Depends(rate_limit)],
 )
-@router.get("/lyrics", include_in_schema=False, dependencies=[Depends(rate_limit)])
-@router.get("/lyrics/", include_in_schema=False, dependencies=[Depends(rate_limit)])
 async def v2_lyrics(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -387,7 +385,8 @@ async def v2_lyrics(
                                         r_pay["tr"] = r_tr
                                     if r_rom and (not fields_set or "rom" in fields_set):
                                         r_pay["rom"] = r_rom
-                                    if _view_is_cacheable(tier_name, r_actual, r_meta):
+                                    ai_missing = (do_translate and not r_tr) or (do_romanize and not r_rom)
+                                    if _view_is_cacheable(tier_name, r_actual, r_meta) and not ai_missing:
                                         await save_view_async(view_key, r_pay, dumps_bytes(r_pay))
                             except Exception as exc:
                                 logger.debug("SWR refresh failed for %r - %r: %s", artist, song, exc)
@@ -477,7 +476,9 @@ async def v2_lyrics(
     body_bytes = _json_bytes(payload)
     if _view_is_cacheable(tier_name, actual, raw_meta):
         try:
-            await save_view_async(view_key, payload, body_bytes)
+            ai_missing = (do_translate and not translated) or (do_romanize and not romanized)
+            if not ai_missing:
+                await save_view_async(view_key, payload, body_bytes)
         except Exception as exc:
             logger.warning("v2 view cache save failed: %s", exc)
 

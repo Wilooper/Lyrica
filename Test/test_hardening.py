@@ -48,7 +48,7 @@ def test_invalid_integer_params_do_not_500(client):
 
 
 def test_oversized_input_is_rejected(client):
-    response = client.get("/lyrics/?artist=" + ("a" * 500) + "&song=x")
+    response = client.get("/v2/lyrics?artist=" + ("a" * 500) + "&song=x")
     assert response.status_code == 400
     assert "at most" in response.get_json()["error"]["message"]
 
