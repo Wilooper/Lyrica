@@ -212,7 +212,7 @@ class LRCLIBFetcher(BaseFetcher):
 
     async def _from_search(
         self,
-        client: httpx.AsyncClient,
+        client: httpx.AsyncClient | None,
         artist: str,
         song: str,
         duration_ms: int | None,
