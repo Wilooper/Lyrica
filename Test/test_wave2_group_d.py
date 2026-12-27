@@ -420,6 +420,7 @@ def test_issue24_held_provider_prevents_negative_cache(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cache, "CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(providers, "_ensure_disk_loaded", lambda: None)
+    monkeypatch.setattr(providers, "load_provider_state_redis", lambda name: None)
     cache._MEMORY_CACHE.clear()
     negative_cache.clear()
     get_provider_index().clear()
@@ -468,6 +469,7 @@ def test_issue24_clean_all_not_found_is_negative_cached(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cache, "CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(providers, "_ensure_disk_loaded", lambda: None)
+    monkeypatch.setattr(providers, "load_provider_state_redis", lambda name: None)
     cache._MEMORY_CACHE.clear()
     negative_cache.clear()
     get_provider_index().clear()

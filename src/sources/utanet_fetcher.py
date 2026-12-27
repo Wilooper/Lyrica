@@ -146,6 +146,13 @@ class UtanetFetcher(BaseFetcher):
             if c["songId"] not in seen:
                 seen.add(c["songId"])
                 unique.append(c)
+        if not unique:
+            stripped = html.lstrip()
+            low = stripped.lower()
+            if stripped.startswith(("{", "[")):
+                raise ProviderBadResponse(self.source_name, "Unexpected JSON response from Melon search")
+            if ("<html" in low or "<!doctype" in low) and "melon" not in low:
+                raise ProviderBadResponse(self.source_name, "Unexpected HTML error page from Melon search")
         return unique[:3]
 
     async def _try_candidate(

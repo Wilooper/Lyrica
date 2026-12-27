@@ -30,9 +30,10 @@ def test_redis_shared_rate_limits():
     try:
         # Clean slate for this test key
         assert client.ping() is True
-        res1 = deps._check_redis_limit(client, key, limit=2, window_s=60)
-        res2 = deps._check_redis_limit(client, key, limit=2, window_s=60)
-        res3 = deps._check_redis_limit(client, key, limit=2, window_s=60)
+        now = time.time()
+        res1 = deps._check_redis_limit(client, key, now, 60, 2)
+        res2 = deps._check_redis_limit(client, key, now, 60, 2)
+        res3 = deps._check_redis_limit(client, key, now, 60, 2)
 
         assert res1 is not None and res1[0] is True
         assert res2 is not None and res2[0] is True
@@ -48,7 +49,7 @@ def test_redis_paused_or_unreachable_fails_open():
     # Point at an unreachable local port (simulates paused/down Redis).
     dead = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.3, socket_timeout=0.3)
     try:
-        assert deps._check_redis_limit(dead, "ci_dead_key", limit=2, window_s=60) is None
+        assert deps._check_redis_limit(dead, "ci_dead_key", time.time(), 60, 2) is None
     finally:
         dead.close()
 
