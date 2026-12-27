@@ -1,0 +1,100 @@
+"""Live Redis integration tests (run in CI with redis:7-alpine service container).
+
+Skipped automatically when REDIS_URL is not set locally.
+Covers:
+1. Shared rate limits stored in Redis across independent calls.
+2. Paused / unreachable Redis fails open without raising.
+3. Provider breaker state persists in Redis across a simulated restart.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+import redis
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("REDIS_URL"),
+    reason="requires live REDIS_URL (enabled in CI)",
+)
+
+
+def test_redis_shared_rate_limits():
+    from src.api import deps
+
+    url = os.environ["REDIS_URL"]
+    client = redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+    key = f"ci_ratelimit_{int(time.time() * 1000)}"
+    try:
+        # Clean slate for this test key
+        assert client.ping() is True
+        res1 = deps._check_redis_limit(client, key, limit=2, window_s=60)
+        res2 = deps._check_redis_limit(client, key, limit=2, window_s=60)
+        res3 = deps._check_redis_limit(client, key, limit=2, window_s=60)
+
+        assert res1 is not None and res1[0] is True
+        assert res2 is not None and res2[0] is True
+        assert res3 is not None and res3[0] is False
+    finally:
+        client.close()
+
+
+def test_redis_paused_or_unreachable_fails_open():
+    from src.api import deps
+    from src.core import provider_store
+
+    # Point at an unreachable local port (simulates paused/down Redis).
+    dead = redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.3, socket_timeout=0.3)
+    try:
+        assert deps._check_redis_limit(dead, "ci_dead_key", limit=2, window_s=60) is None
+    finally:
+        dead.close()
+
+    # Provider store must also fail open rather than raise.
+    orig_client = provider_store._redis
+    provider_store._redis = lambda: None  # type: ignore[assignment]
+    try:
+        assert provider_store.load_provider_state_redis("ci_unreachable_prov") is None
+    finally:
+        provider_store._redis = orig_client  # type: ignore[assignment]
+
+
+def test_redis_breaker_state_persists_after_restart(tmp_path, monkeypatch):
+    from src.core import provider_store, providers
+
+    prov_name = f"ci_brk_{int(time.time() * 1000)}"
+    monkeypatch.setenv("LYRICA_DATA_DIR", str(tmp_path))
+
+    # Persist a disabled breaker state into Redis.
+    now = time.time()
+    provider_store.save_provider_state_redis(
+        prov_name,
+        {
+            "state": "disabled",
+            "since": now,
+            "hold_until": 0,
+            "hold_seconds": 60,
+            "strikes": 5,
+            "disabled_reason": "ci restart persistence check",
+            "last_error": "boom",
+            "last_ok_at": 0,
+            "ewma_latency": 0.0,
+        },
+        ["fail"] * 5,
+        {
+            "configured_rpm": 10,
+            "effective_rpm": 10,
+            "tokens": 0,
+            "updated_at": now,
+            "cooldown_until": 0,
+        },
+    )
+
+    # Simulate a full process restart with empty disk and wiped in-memory state.
+    providers.reset()
+    loaded = provider_store.load_provider_state_redis(prov_name)
+    assert loaded is not None
+    assert loaded["state"]["state"] == "disabled"
+    assert loaded["state"]["disabled_reason"] == "ci restart persistence check"

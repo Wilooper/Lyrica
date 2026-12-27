@@ -457,7 +457,7 @@ class GeniusFetcher(BaseFetcher):
         return None
 
     async def _scrape_lyrics_page(
-        self, client: httpx.AsyncClient, page_url: str, artist: str, song: str
+        self, client: httpx.AsyncClient | None, page_url: str, artist: str, song: str
     ) -> str | None:
         """Scrape lyrics from the Genius song page HTML."""
         page_resp = await self.http_get(

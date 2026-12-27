@@ -56,7 +56,8 @@ def build_cache_stats_payload(*, include_details: bool = False) -> dict:
     raw = cache_stats()
     if include_details:
         return dict(raw)
-    redis_info = raw.get("redis_l2") if isinstance(raw.get("redis_l2"), dict) else {}
+    redis_raw = raw.get("redis_l2")
+    redis_info: dict = redis_raw if isinstance(redis_raw, dict) else {}
     return {
         "backend": raw.get("backend"),
         "redis_l2": {"connected": bool(redis_info.get("connected", False))},

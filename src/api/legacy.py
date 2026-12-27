@@ -178,7 +178,7 @@ async def _add_ai(
     )
 
     cached = await asyncio.to_thread(load_translation_cache, cache_key)
-    if _is_cacheable_ai(cached, translate, romanize):
+    if isinstance(cached, dict) and _is_cacheable_ai(cached, translate, romanize):
         payload = copy.deepcopy(cached)
         meta = dict(payload.get("metadata") or {})
         meta["cached_from"] = "cache"

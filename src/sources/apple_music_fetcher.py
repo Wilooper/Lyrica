@@ -139,8 +139,10 @@ async def _am_request(
         try:
             if http_get is not None:
                 response = await http_get(url, headers=headers, params=params, allow_404=True)
-            else:
+            elif client is not None:
                 response = await client.request("GET", url, headers=headers, params=params)
+            else:
+                raise ValueError("AMP request requires either client or http_get")
         except ProviderRateLimited as exc:
             delay = min(30.0, exc.retry_after) if exc.retry_after is not None else _backoff_delay(attempt)
             if attempt >= max_retries:

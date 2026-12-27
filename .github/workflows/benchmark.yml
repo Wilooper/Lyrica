@@ -1,0 +1,117 @@
+name: Manual v1/v2 Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      deadline_seconds:
+        description: "v2 overall response deadline (seconds)"
+        required: false
+        default: "20"
+        type: string
+      songs_per_language:
+        description: "Songs per language to test (1-20)"
+        required: false
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Run v2 Synced Benchmark (no publish)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run paced v2 benchmark and write report
+        env:
+          DEADLINE_SECONDS: ${{ inputs.deadline_seconds }}
+          SONGS_PER_LANG: ${{ inputs.songs_per_language }}
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys, tempfile, time
+          from collections import Counter
+          from pathlib import Path
+          import httpx
+
+          deadline = os.getenv("DEADLINE_SECONDS", "20")
+          per_lang = max(1, min(20, int(os.getenv("SONGS_PER_LANG", "5"))))
+
+          CATALOG = {
+              "English": [("Coldplay", "Yellow"), ("Adele", "Hello"), ("Ed Sheeran", "Shape of You"), ("Queen", "Bohemian Rhapsody"), ("Billie Eilish", "Bad Guy")],
+              "Hindi": [("Arijit Singh", "Palat"), ("Arijit Singh", "Channa Mereya"), ("Atif Aslam", "Tera Hone Laga Hoon"), ("Vishal Mishra", "Kaise Hua"), ("Darshan Raval", "Tera Zikr")],
+              "Punjabi": [("Diljit Dosanjh", "Lover"), ("Shubh", "We Rollin"), ("AP Dhillon", "Excuses"), ("Sidhu Moose Wala", "295"), ("Karan Aujla", "Softly")],
+              "Korean": [("BTS", "Dynamite"), ("BLACKPINK", "How You Like That"), ("NewJeans", "Ditto"), ("Stray Kids", "God's Menu"), ("IVE", "LOVE DIVE")],
+              "Japanese": [("Kenshi Yonezu", "Lemon"), ("YOASOBI", "Idol"), ("LiSA", "Gurenge"), ("Creepy Nuts", "Bling-Bang-Bang-Born"), ("Hikaru Utada", "First Love")],
+          }
+
+          tmp = tempfile.mkdtemp(prefix="lyrica_ci_bench_")
+          env = {**os.environ, "PORT": "7862", "CACHE_DIR": tmp, "LYRICA_DATA_DIR": tmp, "LYRICA_PROFILE": "low", "WEB_CONCURRENCY": "1", "LYRICA_RATELIMIT_ENABLED": "false", "LYRICA_RESPONSE_DEADLINE_SECONDS": deadline, "LOG_LEVEL": "ERROR"}
+          proc = subprocess.Popen([sys.executable, "run.py"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          try:
+              for _ in range(60):
+                  try:
+                      if httpx.get("http://127.0.0.1:7862/health", timeout=2).status_code == 200:
+                          break
+                  except Exception:
+                      time.sleep(0.5)
+
+              rows, outcomes, syncs, times = [], Counter(), Counter(), []
+              for lang, songs in CATALOG.items():
+                  for artist, song in songs[:per_lang]:
+                      t0 = time.perf_counter()
+                      try:
+                          r = httpx.get("http://127.0.0.1:7862/lyrics/", params={"artist": artist, "song": song, "timestamps": "true"}, timeout=float(deadline) + 5.0)
+                          ms = int((time.perf_counter() - t0) * 1000)
+                          j = r.json() if r.status_code == 200 else {}
+                          d = (j.get("data") or {}) if j.get("status") == "success" else {}
+                          src = d.get("source") or "-"
+                          sync = d.get("sync_type") or r.headers.get("X-Cache-Tier") or ("line" if d.get("timed_lyrics") else ("plain" if d else "-"))
+                          status = "OK" if d else f"MISS({r.status_code})"
+                      except httpx.TimeoutException:
+                          ms, src, sync, status = int((time.perf_counter() - t0) * 1000), "-", "-", "TMOUT"
+                      outcomes[status] += 1
+                      syncs[sync] += 1
+                      times.append(ms)
+                      rows.append(f"| {lang} | {artist} — {song} | {src} | {sync} | {ms}ms | {status} |")
+                      time.sleep(0.5)
+
+              s = sorted(times)
+              p50 = s[len(s) // 2] if s else 0
+              p95 = s[min(len(s) - 1, int(len(s) * 0.95))] if s else 0
+              report = [
+                  "# Manual v2 Synced Benchmark Report\n",
+                  f"- **Deadline:** `{deadline}s`",
+                  f"- **Outcomes:** `{dict(outcomes)}`",
+                  f"- **Sync types:** `{dict(syncs)}`",
+                  f"- **Latency:** `p50={p50}ms`, `p95={p95}ms`\n",
+                  "| Language | Song | Source | Sync | Time | Status |",
+                  "|----------|------|--------|------|------|--------|",
+                  *rows,
+              ]
+              Path("benchmark_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+              print("\n".join(report))
+          finally:
+              proc.terminate()
+              proc.wait(timeout=5)
+          PY
+
+      - name: Upload benchmark report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lyrica-v2-benchmark-report
+          path: benchmark_report.md
+          retention-days: 14

@@ -252,7 +252,7 @@ class LRCLIBFetcher(BaseFetcher):
 
     async def _fetch_with_client(
         self,
-        client: httpx.AsyncClient,
+        client: httpx.AsyncClient | None,
         artist: str,
         song: str,
         timestamps: bool,
