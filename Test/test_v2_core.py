@@ -96,7 +96,7 @@ def _word_result(artist="Test Artist", title="Test Song"):
         "source": "fake",
         "artist": artist,
         "title": title,
-        "lyrics": "line one",
+        "lyrics": "line one of the song\nline two of the song",
         "hasTimestamps": True,
         "sync_level": "syllable",
         "timed_lyrics": [{

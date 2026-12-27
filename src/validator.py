@@ -185,6 +185,42 @@ def _adaptive_threshold(text: str, base: float) -> float:
 _SUBTITLE_SEP_RE = re.compile(r'^\s*(?:[-–—:]|\(|\[)')
 
 
+_UNREQUESTED_VARIANT_RE = re.compile(
+    r'\b(?:lofi|lo[\s-]?fi|remix|slowed|reverb|mashup|nightcore|sped\s+up|karaoke|'
+    r'instrumental|cover|tribute|8d|originally\s+by|in\s+the\s+style\s+of|made\s+famous\s+by)\b',
+    re.IGNORECASE,
+)
+_COVER_ATTR_RE = re.compile(
+    r'[\(\[]\s*(?:de|by|cover\s+by|tribute\s+to|originally\s+by)\s+["\']?[^"\'\)\]]+',
+    re.IGNORECASE,
+)
+_FEAT_IN_TITLE_RE = re.compile(r'\b(?:feat|ft|featuring|with)\b\.?\s+(.+)', re.IGNORECASE)
+
+
+def _has_unrequested_variant(raw_returned_title: str, raw_requested_song: str) -> str | None:
+    """Return the matched unrequested variant/cover keyword if present in returned title."""
+    ret = (raw_returned_title or "").lower()
+    req = (raw_requested_song or "").lower()
+    # Explicit cover/attribution wrapper like `(De "Lisa")` or `(Cover by X)`
+    cover_m = _COVER_ATTR_RE.search(ret)
+    if cover_m and not _COVER_ATTR_RE.search(req):
+        return cover_m.group(0).strip()
+    for m in _UNREQUESTED_VARIANT_RE.finditer(ret):
+        word = m.group(0).lower()
+        norm_word = re.sub(r'\s+', ' ', word)
+        if norm_word not in re.sub(r'\s+', ' ', req) and norm_word.replace(' ', '') not in req.replace(' ', '').replace('-', ''):
+            return word
+    return None
+
+
+def _has_explicit_feat_in_title(req_artist: str, raw_returned_title: str) -> bool:
+    """True only when ``req_artist`` appears after an explicit feat./ft./featuring/with marker."""
+    m = _FEAT_IN_TITLE_RE.search(raw_returned_title or "")
+    if not m:
+        return False
+    return req_artist in normalize_string(m.group(1))
+
+
 def _is_subtitle_prefix(raw_returned: str, raw_requested: str) -> bool:
     """True if ``raw_returned`` is ``raw_requested`` followed by a subtitle separator
     like ``' - '``, ``' ('``, ``' ['``, or ``' : '`` (common in soundtrack/Bollywood titles,
@@ -257,6 +293,13 @@ def validate_lyrics_match(
     if not ret_song or not ret_artists:
         return _reject("Result has no title or artist to verify", ret_artists, ret_song)
 
+    # ── Guard: unrequested covers / lofi / remix / slowed versions ───────────
+    unreq = _has_unrequested_variant(raw_ret_song, requested_song)
+    if unreq:
+        if not quiet:
+            logger.warning(f"✗ Rejected unrequested variant {unreq!r}: '{requested_artist}-{requested_song}' vs '{raw_ret_song}'")
+        return _reject(f"Unrequested variant/cover: {unreq}", ret_artists, ret_song)
+
     # ── Cross-script ──────────────────────────────────────────────────────────
     # Titles in different scripts cannot be compared, so the artist must match.
     if _has_non_latin(norm_req_song) != _has_non_latin(ret_song):
@@ -313,8 +356,9 @@ def validate_lyrics_match(
                 method = "Substring match"
                 break
 
-            # C: requested artist appears in the song title (feat. annotation)
-            if len(req) >= 3 and req in ret_song:
+            # C: requested artist appears in the song title after explicit feat./ft./featuring/with
+            #    (never accept cover attributions like '(De "Lisa")').
+            if len(req) >= 3 and _has_explicit_feat_in_title(req, raw_ret_song):
                 found = True
                 method = "Featured in title"
                 break

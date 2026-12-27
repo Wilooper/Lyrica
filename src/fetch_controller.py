@@ -204,12 +204,16 @@ async def _try_fetcher(
 	# Single choke point: quota, breaker, and bulkhead before any network I/O (off-loop for Redis).
 	allowed, reason = await providers.atry_acquire(source_name, cost=cost)
 	if not allowed:
+		st = providers.get_state(source_name)
 		if meta is not None:
 			if reason in ("held", "disabled", "suspect"):
-				meta["held"].append({"provider": source_name, "reason": reason})
+				meta["held"].append({"provider": source_name, "reason": reason, "breaker": st.state})
 			else:
-				meta["skipped"].append({"provider": source_name, "reason": reason})
-		logger.info("Skipping %s for %r - %r: %s", source_name, artist, song, reason)
+				meta["skipped"].append({"provider": source_name, "reason": reason, "breaker": st.state})
+		logger.info(
+			"Skipping %s for %r - %r: reason=%s breaker=%s tokens=%.2f",
+			source_name, artist, song, reason, st.state, getattr(st, "tokens", -1.0),
+		)
 		return None
 
 	if meta is not None:
@@ -310,6 +314,10 @@ async def _try_fetcher(
 
 	if result is None:
 		providers.record_outcome(source_name, "ok", latency, not_found=True)
+		logger.info(
+			"Provider %s not_found for %r - %r in %.0fms (breaker=%s)",
+			source_name, artist, song, latency * 1000, providers.get_state(source_name).state,
+		)
 		if identity_hash:
 			from src.core.provider_index import get_provider_index
 			get_provider_index().record(identity_hash, source_name, False, latency_ms=latency * 1000)
@@ -340,6 +348,10 @@ async def _try_fetcher(
 		return None
 
 	providers.record_outcome(source_name, "ok", latency)
+	logger.info(
+		"Provider %s ok for %r - %r in %.0fms (breaker=%s)",
+		source_name, artist, song, latency * 1000, providers.get_state(source_name).state,
+	)
 	conf = verdict.get("confidence", 0.0)
 	if identity_hash:
 		from src.core.provider_index import get_provider_index

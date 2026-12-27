@@ -98,8 +98,10 @@ def _content_score(result: dict) -> tuple[float, str]:
     for marker in _BOILERPLATE:
         if marker in lowered and len(lowered) < 400:
             return 0.0, f"boilerplate content: {marker}"
-    if len(text.strip()) < 10:
-        return 0.2, "lyrics too short"
+    stripped = text.strip()
+    non_empty_lines = [ln for ln in stripped.splitlines() if ln.strip()]
+    if len(stripped) < 15 or (len(non_empty_lines) < 2 and len(stripped) < 35):
+        return 0.0, "lyrics too short (stub)"
     return 1.0, "ok"
 
 
