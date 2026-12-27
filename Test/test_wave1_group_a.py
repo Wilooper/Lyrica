@@ -195,7 +195,11 @@ def test_issue25_every_transition_persists_to_redis_and_disk(monkeypatch):
 
     st = providers.get_state("t25_prov")
 
-    # healthy -> degraded
+    # healthy -> stays healthy on 1-2 failures -> degraded after repeated failures
+    st.record_outcome("fail", error="boom")
+    assert st.state == "healthy"
+    st.record_outcome("fail", error="boom")
+    assert st.state == "healthy"
     st.record_outcome("fail", error="boom")
     assert st.state == "degraded"
     assert ("t25_prov", "degraded") in redis_saves

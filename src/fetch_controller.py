@@ -541,8 +541,9 @@ async def _try_phase(
 	identity_hash: str | None = None,
 	index_priors: dict[str, float] | None = None,
 	script_multipliers: dict[str, float] | None = None,
+	deadline: float | None = None,
 ) -> dict | None:
-	"""Try sources within a phase using SWRR ranking and optional hedged fast mode."""
+	"""Try sources within a phase using SWRR ranking, response deadline, and hedging."""
 	raw_sources = phase["sources"]
 	wl = phase["word_level"]
 	syl = phase["syllabus"]
@@ -571,12 +572,15 @@ async def _try_phase(
 	if not sources:
 		return None
 
-	if fast_mode and len(sources) > 1:
-		# C5: Hedged requests — start top-ranked provider; if it hasn't answered
-		# after max(own_p95, 1.5s), launch the next up to fast_max_parallel.
+	loop = asyncio.get_running_loop()
+	phase_deadline = deadline if deadline is not None else (loop.time() + float(fast_timeout))
+
+	if len(sources) > 1:
+		# Hedged requests — start top-ranked provider; if it hasn't answered
+		# after hedge_delay (within quota via atry_acquire inside _try_fetcher),
+		# launch a second provider up to fast_max_parallel.
 		max_parallel = providers._cfg_int("LYRICA_FAST_MAX_PARALLEL", "fast_max_parallel", 2)
-		loop = asyncio.get_running_loop()
-		deadline = loop.time() + fast_timeout
+		min_hedge = 1.5 if fast_mode else 3.0
 		best_fallback = None
 		active: dict[asyncio.Task, str] = {}
 		next_idx = 0
@@ -597,9 +601,10 @@ async def _try_phase(
 			active[t] = pname
 
 		try:
-			_start_next()
+			if loop.time() < phase_deadline:
+				_start_next()
 			while active:
-				remaining = max(0.0, deadline - loop.time())
+				remaining = max(0.0, phase_deadline - loop.time())
 				if remaining <= 0:
 					break
 				# Hedge delay based on the currently running primary's p95
@@ -608,7 +613,7 @@ async def _try_phase(
 					st = providers.get_state(first_name)
 					with st.lock:
 						_, p95 = st._latency_percentiles_locked()
-					wait_for = min(remaining, max(p95, 1.5))
+					wait_for = min(remaining, max(p95, min_hedge))
 				else:
 					wait_for = remaining
 
@@ -616,7 +621,7 @@ async def _try_phase(
 					set(active.keys()), timeout=wait_for, return_when=asyncio.FIRST_COMPLETED
 				)
 				if not done:
-					if len(active) < max_parallel and next_idx < len(sources):
+					if len(active) < max_parallel and next_idx < len(sources) and loop.time() < phase_deadline:
 						_start_next()
 						continue
 					break
@@ -633,7 +638,7 @@ async def _try_phase(
 						return result
 					if result and best_fallback is None:
 						best_fallback = result
-				if not active and next_idx < len(sources):
+				if not active and next_idx < len(sources) and loop.time() < phase_deadline:
 					_start_next()
 
 			if active and meta is not None:
@@ -644,20 +649,28 @@ async def _try_phase(
 				if not task.done():
 					task.cancel()
 
-	# Sequential through ranked list
-	best_fallback = None
-	for source_name in sources:
-		result = await _try_fetcher(
-			source_name, artist, song, timestamps, wl, syl, meta,
-			expected_duration_ms=expected_duration_ms,
-			identity_hash=identity_hash,
+	# Single source in phase — still bound by overall response deadline.
+	remaining = max(0.0, phase_deadline - loop.time())
+	if remaining <= 0:
+		if meta is not None:
+			meta["timed_out"].append(sources[0])
+		return None
+	try:
+		result = await asyncio.wait_for(
+			_try_fetcher(
+				sources[0], artist, song, timestamps, wl, syl, meta,
+				expected_duration_ms=expected_duration_ms,
+				identity_hash=identity_hash,
+			),
+			timeout=remaining,
 		)
-		if result and accept(result):
-			return result
-		elif result and best_fallback is None:
-			best_fallback = result
-
-	return best_fallback
+	except asyncio.TimeoutError:
+		if meta is not None:
+			meta["timed_out"].append(sources[0])
+		return None
+	if result and accept(result):
+		return result
+	return result
 
 
 async def fetch_lyrics_controller(
@@ -768,7 +781,19 @@ async def fetch_lyrics_controller(
 		phases = _build_sync_phases(source_names, word_level, syllabus, timestamps, min_tier=min_tier)
 
 	# ── Try phases in order ─────────────────────────────────────────────────
+	import os as _os
+	try:
+		_dl_secs = float(_os.getenv("LYRICA_RESPONSE_DEADLINE_SECONDS", str(fast_timeout)))
+	except (TypeError, ValueError):
+		_dl_secs = float(fast_timeout)
+	_dl_secs = max(1.0, min(_dl_secs, 60.0))
+	if fast_mode:
+		_dl_secs = min(_dl_secs, float(fast_timeout))
+	overall_deadline = asyncio.get_running_loop().time() + _dl_secs
+
 	for phase in phases:
+		if asyncio.get_running_loop().time() >= overall_deadline:
+			break
 		# Never re-query a provider already tried in this request or negatively indexed.
 		phase = {**phase, "sources": [s for s in phase["sources"] if s not in attempted and s not in neg_skip]}
 		if not phase["sources"]:
@@ -783,6 +808,7 @@ async def fetch_lyrics_controller(
 			identity_hash=identity_hash,
 			index_priors=index_priors,
 			script_multipliers=script_mults,
+			deadline=overall_deadline,
 		)
 		attempted |= _attempted_providers(meta)
 		if result and phase["accept"](result):

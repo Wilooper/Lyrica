@@ -200,7 +200,11 @@ def test_c2_health_state_machine_suspect_hold_disable_and_404(caplog):
     providers.reset()
     try:
         st = providers.get_state("test_prov")
-        # Single error or single 404 never holds
+        # Single error never degrades or holds; repeated failures degrade.
+        st.record_outcome("fail", 0.1, error="timeout")
+        assert st.state == "healthy"
+        st.record_outcome("fail", 0.1, error="timeout")
+        assert st.state == "healthy"
         st.record_outcome("fail", 0.1, error="timeout")
         assert st.state == "degraded"
         st.record_outcome("gone", 0.1, status=404)

@@ -514,10 +514,12 @@ class _ProviderState:
                 if self.state == "probing" and from_probe:
                     self._handle_probe_failure_locked(now, max_strikes, max_hold, reason=self.last_error)
                 elif self.state in ("healthy", "degraded"):
+                    degrade_threshold = max(2, _cfg_int("LYRICA_DEGRADE_THRESHOLD", "degrade_threshold", 3))
+                    fail_count = sum(1 for x in self.window if x == "fail")
                     if self.window.maxlen is not None and len(self.window) >= self.window.maxlen and all(x == "fail" for x in self.window):
                         self._transition_locked("suspect", now, self.last_error)
                         should_spawn_suspect = True
-                    else:
+                    elif self.state == "healthy" and fail_count >= degrade_threshold:
                         self._transition_locked("degraded", now, self.last_error)
 
                 if self.state != old_state:

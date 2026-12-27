@@ -73,3 +73,70 @@ def test_explicit_feat_in_title_still_accepted():
     }
     m = validate_lyrics_match("21 Savage", "Rockstar", res)
     assert m["valid"] is True
+
+
+def test_distinctive_word_mismatch_rejected_31_and_50():
+    # #31: Atif Aslam — Jeene Laga Hoon vs Tera Hone Laga Hoon
+    r31 = {
+        "source": "unison",
+        "artist": "Pritam Chakraborty, Atif Aslam",
+        "title": "Tera Hone Laga Hoon",
+        "lyrics": "Shining in the setting sun like a pearl upon the ocean\nCome and feel me o feel me",
+    }
+    v31 = verify_result("Atif Aslam", "Jeene Laga Hoon", r31)
+    assert v31["accepted"] is False
+    assert "distinctive" in v31["reason"].lower()
+
+    # #50: Shubh — We Rollin vs Still Rollin
+    r50 = {
+        "source": "unison",
+        "artist": "Shubh",
+        "title": "Still Rollin",
+        "lyrics": "Khadi akh dekh jatt di aa\nLaal sooha rang akh da",
+    }
+    v50 = verify_result("Shubh", "We Rollin", r50)
+    assert v50["accepted"] is False
+    assert "distinctive" in v50["reason"].lower()
+
+
+@pytest.mark.parametrize(
+    "artist,req_title,ret_title",
+    [
+        ("Stray Kids", "God's Menu", "God’s Menu"),
+        ("Creepy Nuts", "Bling-Bang-Bang-Born", "Bling Bang Bang Born"),
+        ("Diljit Dosanjh", "G.O.A.T.", "GOAT"),
+        ("Coldplay", "Color", "Colour"),
+        ("Adele", "Favourite Song", "Favorite Song"),
+    ],
+)
+def test_valid_spelling_and_punctuation_variants_accepted(artist, req_title, ret_title):
+    res = {
+        "source": "lrclib",
+        "artist": artist,
+        "title": ret_title,
+        "lyrics": "First line of the actual song lyrics\nSecond line of the actual song lyrics",
+    }
+    m = validate_lyrics_match(artist, req_title, res)
+    assert m["valid"] is True, f"Rejected valid variant {req_title!r} vs {ret_title!r}: {m['reason']}"
+
+
+def test_cache_version_bumped_to_v10():
+    from src.cache import CACHE_VERSION
+
+    assert CACHE_VERSION == "v10"
+
+
+def test_repeated_failures_required_before_degrading():
+    from src.core import providers
+
+    providers.reset()
+    try:
+        st = providers.get_state("degrade_test_prov")
+        st.record_outcome("fail", 0.5, error="timeout 1")
+        assert st.state == "healthy"
+        st.record_outcome("fail", 0.5, error="timeout 2")
+        assert st.state == "healthy"
+        st.record_outcome("fail", 0.5, error="timeout 3")
+        assert st.state == "degraded"
+    finally:
+        providers.reset()

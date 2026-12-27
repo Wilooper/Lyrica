@@ -195,6 +195,61 @@ _COVER_ATTR_RE = re.compile(
     re.IGNORECASE,
 )
 _FEAT_IN_TITLE_RE = re.compile(r'\b(?:feat|ft|featuring|with)\b\.?\s+(.+)', re.IGNORECASE)
+_TITLE_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "and", "or", "for",
+    "feat", "ft", "featuring", "with", "vs", "ver", "version", "edit",
+})
+_TITLE_SEP_SPACE_RE = re.compile(r'[-–—_/]+')
+
+
+def _distinctive_words(text: str) -> list[str]:
+    """Extract normalized distinctive words from a title.
+
+    Replaces dashes/slashes/underscores with spaces so ``Bling-Bang-Bang-Born``
+    matches ``Bling Bang Bang Born``, while stripping apostrophes/periods so
+    ``God's`` == ``God’s`` == ``gods`` and ``G.O.A.T.`` == ``goat``.
+    """
+    if not text:
+        return []
+    s = unicodedata.normalize("NFC", text[:_MAX_STR_LEN]).lower()
+    s = _TITLE_SEP_SPACE_RE.sub(" ", s)
+    s = strip_punctuation(s, "")
+    tokens = [t for t in s.split() if t]
+    if not tokens:
+        return []
+    distinctive = [t for t in tokens if t not in _TITLE_STOPWORDS]
+    return distinctive or tokens
+
+
+def _word_matches(word: str, candidates: list[str]) -> bool:
+    """True if ``word`` matches a candidate word exactly or as a minor spelling variant."""
+    if word in candidates:
+        return True
+    if len(word) < 3:
+        return False
+    # Allow minor spelling/transliteration variants (e.g. colour/color, favourite/favorite)
+    # while rejecting unrelated words (jeene/hone=0.44, we/still=0.00).
+    for cand in candidates:
+        if len(cand) < 3:
+            continue
+        if abs(len(word) - len(cand)) <= 2 and _ratio(word, cand) >= 0.80:
+            return True
+    return False
+
+
+def _distinctive_words_missing(requested_song: str, raw_returned_title: str) -> str | None:
+    """Return the first distinctive word from ``requested_song`` missing in ``raw_returned_title``."""
+    req_words = _distinctive_words(requested_song)
+    ret_words = _distinctive_words(raw_returned_title)
+    if not req_words or not ret_words:
+        return None
+    # Joined equality handles spacing/hyphenation differences (e.g. "Bling Bang" vs "Blingbang").
+    if "".join(req_words) == "".join(ret_words):
+        return None
+    for rw in req_words:
+        if not _word_matches(rw, ret_words):
+            return rw
+    return None
 
 
 def _has_unrequested_variant(raw_returned_title: str, raw_requested_song: str) -> str | None:
@@ -328,6 +383,15 @@ def validate_lyrics_match(
     is_extension = is_known_ext or is_subtitle
 
     song_ok = song_sim >= song_thresh or is_extension
+    if song_ok and not is_extension and norm_req_song != ret_song:
+        missing_word = _distinctive_words_missing(requested_song, raw_ret_song)
+        if missing_word:
+            if not quiet:
+                logger.warning(
+                    f"✗ Rejected missing distinctive word {missing_word!r}: "
+                    f"'{requested_artist}-{requested_song}' vs '{raw_ret_song}'"
+                )
+            return _reject(f"Missing distinctive title word: {missing_word}", ret_artists, ret_song)
 
     # ── Artist check ─────────────────────────────────────────────────────────
     best_artist = 0.0
