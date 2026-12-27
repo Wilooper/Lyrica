@@ -78,6 +78,39 @@ def test_unrequested_reprise_rejected_37():
     assert "reprise" in v["reason"].lower()
 
 
+def test_slash_separated_bilingual_title_matches_97():
+    # Exact artist + matching Latin half of "真夜中のドア/Stay With Me" -> accepted
+    good = {
+        "source": "lrclib",
+        "artist": "Miki Matsubara",
+        "title": "真夜中のドア/Stay With Me",
+        "lyrics": "Mayonaka no door wo tataki\nKaeranaide to naita",
+    }
+    v_good = verify_result("Miki Matsubara", "Stay With Me", good)
+    assert v_good["accepted"] is True
+    assert v_good["script_mismatch"] is False
+
+    # Wrong artist on slash-separated title -> still rejected
+    wrong_artist = {
+        "source": "lrclib",
+        "artist": "Some Cover Singer",
+        "title": "真夜中のドア/Stay With Me",
+        "lyrics": "Mayonaka no door wo tataki\nKaeranaide to naita",
+    }
+    v_bad = verify_result("Miki Matsubara", "Stay With Me", wrong_artist)
+    assert v_bad["accepted"] is False
+
+    # Non-matching slash-separated title -> still rejected
+    wrong_song = {
+        "source": "lrclib",
+        "artist": "Miki Matsubara",
+        "title": "真夜中のドア/Other Song",
+        "lyrics": "Some completely different lyrics\nLine two of other song",
+    }
+    v_wrong = verify_result("Miki Matsubara", "Stay With Me", wrong_song)
+    assert v_wrong["accepted"] is False
+
+
 def test_requested_remix_is_still_allowed():
     res = {
         "source": "lrclib",

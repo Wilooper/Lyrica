@@ -355,6 +355,27 @@ def validate_lyrics_match(
             logger.warning(f"✗ Rejected unrequested variant {unreq!r}: '{requested_artist}-{requested_song}' vs '{raw_ret_song}'")
         return _reject(f"Unrequested variant/cover: {unreq}", ret_artists, ret_song)
 
+    # ── Slash-separated bilingual titles (e.g. "真夜中のドア/Stay With Me") ──
+    # If a slash-separated part matches the requested title in the same script,
+    # compare against that part (artist check below is still mandatory).
+    if ("/" in raw_ret_song or "／" in raw_ret_song) and "/" not in requested_song and "／" not in requested_song:
+        slash_parts = [p.strip() for p in re.split(r"[/／]+", raw_ret_song) if p.strip()]
+        if len(slash_parts) >= 2:
+            req_non_latin = _has_non_latin(norm_req_song)
+            for part in slash_parts:
+                norm_part = normalize_string(part)
+                if not norm_part or _has_non_latin(norm_part) != req_non_latin:
+                    continue
+                part_sim = get_similarity_ratio(norm_req_song, norm_part)
+                part_ext = _is_extension_suffix(norm_part, norm_req_song) or _is_subtitle_prefix(part, requested_song)
+                part_thresh = _adaptive_threshold(requested_song, threshold)
+                if (part_sim >= part_thresh or part_ext) and (
+                    part_ext or norm_req_song == norm_part or not _distinctive_words_missing(requested_song, part)
+                ):
+                    raw_ret_song = part
+                    ret_song = norm_part
+                    break
+
     # ── Cross-script ──────────────────────────────────────────────────────────
     # Titles in different scripts cannot be compared, so the artist must match.
     if _has_non_latin(norm_req_song) != _has_non_latin(ret_song):
