@@ -96,7 +96,7 @@ def test_metadata_missing_params_is_400_not_422(client, path):
 
 
 def test_other_required_params_keep_400_envelopes(client):
-    assert client.get("/suggestion").status_code == 404
+    assert client.get("/suggestion").status_code == 410
     assert client.get("/api/jiosaavn/search").status_code == 410
     assert client.get("/api/jiosaavn/play").status_code == 410
 

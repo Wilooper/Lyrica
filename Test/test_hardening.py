@@ -63,7 +63,7 @@ def test_admin_cache_clear_is_post_only(client):
 
 
 def test_suggestion_endpoint_removed(client):
-    assert client.get("/suggestion?q=test").status_code == 404
+    assert client.get("/suggestion?q=test").status_code == 410
 
 
 def test_clear_cache_clears_auxiliary_caches():

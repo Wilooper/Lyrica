@@ -178,6 +178,37 @@ def create_app() -> FastAPI:
     async def _request_id(request, call_next):
         import uuid
 
+        path_norm = request.url.path.rstrip("/") or "/"
+        if path_norm in ("/lyrics", "/v2/lyrics"):
+            if "key" in request.query_params:
+                return JSONResponse(
+                    {
+                        "status": "error",
+                        "error": {
+                            "message": (
+                                "Query parameter 'key' is not accepted for security reasons. "
+                                "Send admin keys via Authorization: Bearer <key> or X-ADMIN-KEY headers."
+                            ),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        },
+                    },
+                    status_code=400,
+                )
+            if "proxy" in request.query_params:
+                return JSONResponse(
+                    {
+                        "status": "error",
+                        "error": {
+                            "message": (
+                                "Query parameter 'proxy' has been removed. "
+                                "Configure PROXY_URL on the server or use the admin proxy API instead."
+                            ),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                        },
+                    },
+                    status_code=400,
+                )
+
         incoming = request.headers.get("x-request-id", "")
         incoming = "".join(ch for ch in incoming[:64] if ch.isalnum() or ch in "-_.")
         rid = incoming or uuid.uuid4().hex
