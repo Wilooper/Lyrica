@@ -100,7 +100,7 @@ _SYLLABLE_PREFERRED = ("apple_music",)
 def _providers_with_tier(wanted: tuple[str, ...], preferred: tuple[str, ...]) -> tuple[str, ...]:
 	capable = [
 		name for name in _SOURCE_ORDER
-		if any(tier in fetcher_tiers(ALL_FETCHERS[name]) for tier in wanted)
+		if name in ALL_FETCHERS and any(tier in fetcher_tiers(ALL_FETCHERS[name]) for tier in wanted)
 	]
 	ordered = [name for name in preferred if name in capable]
 	return tuple(ordered + [name for name in capable if name not in ordered])
@@ -483,11 +483,15 @@ def _build_sync_phases(
 			continue
 		spec = _phase_spec(kind)
 		if kind == "syllable":
-			srcs = _providers_with_tier(("syllable",), _SYLLABLE_PREFERRED)
-			srcs = [s for s in srcs if s in source_names]
+			srcs = [
+				s for s in source_names
+				if s in _SYLLABLE_CAPABLE or (s in ALL_FETCHERS and "syllable" in fetcher_tiers(ALL_FETCHERS[s]))
+			]
 		elif kind == "word":
-			srcs = _providers_with_tier(("word", "syllable"), _WORD_PREFERRED)
-			srcs = [s for s in srcs if s in source_names]
+			srcs = [
+				s for s in source_names
+				if s in _WORD_CAPABLE or (s in ALL_FETCHERS and any(t in fetcher_tiers(ALL_FETCHERS[s]) for t in ("word", "syllable")))
+			]
 		elif kind == "line":
 			if min_tier and min_rank >= tier_rank("line"):
 				srcs = [s for s in source_names if s in ALL_FETCHERS and fetcher_tiers(ALL_FETCHERS[s]) != ("plain",)]
