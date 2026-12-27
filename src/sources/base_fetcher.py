@@ -4,7 +4,40 @@ import logging
 import re
 import threading
 import weakref
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Literal
+
+
+OutcomeStatus = Literal["found", "not_found", "error"]
+
+
+@dataclass(frozen=True)
+class ProviderOutcome:
+    """Canonical result envelope returned by providers.
+
+    Distinguishes a real ``not_found`` from an upstream ``error`` so outages
+    are never negative-cached as missing songs.
+    """
+
+    status: OutcomeStatus
+    data: dict | None = None
+    error: str | None = None
+    error_type: str | None = None
+
+    @classmethod
+    def found(cls, data: dict) -> "ProviderOutcome":
+        return cls(status="found", data=data)
+
+    @classmethod
+    def not_found(cls) -> "ProviderOutcome":
+        return cls(status="not_found")
+
+    @classmethod
+    def failed(cls, error: BaseException | str) -> "ProviderOutcome":
+        if isinstance(error, BaseException):
+            return cls(status="error", error=str(error), error_type=type(error).__name__)
+        return cls(status="error", error=str(error), error_type="ProviderError")
 
 logger = logging.getLogger("base_fetcher")
 

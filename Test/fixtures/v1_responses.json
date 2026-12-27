@@ -1,0 +1,120 @@
+{
+  "description": "Captured Lyrica v1 /lyrics/ response contract fixtures (derived from Lyrica-main.zip src/router.py).",
+  "plain": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "lyrics": "Look at the stars\nLook how they shine for you",
+      "hasTimestamps": false,
+      "timestamp": "2026-01-01 00:00:00"
+    }
+  },
+  "synced": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "lyrics": "Look at the stars\nLook how they shine for you",
+      "hasTimestamps": true,
+      "timed_lyrics": [
+        {"id": "lrc_0", "text": "Look at the stars", "start_time": 33370, "end_time": 36160},
+        {"id": "lrc_1", "text": "Look how they shine for you", "start_time": 36160, "end_time": 40000}
+      ],
+      "timestamp": "2026-01-01 00:00:00"
+    }
+  },
+  "not_found": {
+    "status": "error",
+    "error": {
+      "message": "No lyrics found",
+      "details": "All enabled fetchers returned no result"
+    }
+  },
+  "bad_input_missing": {
+    "status_code": 400,
+    "body": {
+      "status": "error",
+      "error": {
+        "message": "Artist and song name are required"
+      }
+    }
+  },
+  "bad_input_pass_without_sequence": {
+    "status_code": 400,
+    "body": {
+      "status": "error",
+      "error": {
+        "message": "Sequence parameter is required when pass=true"
+      }
+    }
+  },
+  "translation_plain": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "lyrics": "Look at the stars\nLook how they shine for you",
+      "hasTimestamps": false,
+      "translated_lyrics": "Mira las estrellas\nMira cómo brillan para ti",
+      "translation_metadata": {
+        "target_language": "es",
+        "processed_by": "groq/openai/gpt-oss-120b",
+        "cached_from": "fresh"
+      }
+    }
+  },
+  "translation_synced": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "hasTimestamps": true,
+      "timed_lyrics": [
+        {"id": "lrc_0", "text": "Look at the stars", "start_time": 33370, "end_time": 36160, "translated": "Mira las estrellas"}
+      ],
+      "translation_metadata": {
+        "target_language": "es",
+        "processed_by": "groq/openai/gpt-oss-120b",
+        "cached_from": "fresh"
+      }
+    }
+  },
+  "mood": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "lyrics": "Look at the stars\nLook how they shine for you",
+      "hasTimestamps": false
+    },
+    "mood_analysis": {
+      "sentiment": {
+        "polarity": 0.0,
+        "subjectivity": 0.0,
+        "mood": "Neutral"
+      },
+      "top_words": [["look", 2], ["stars", 1]]
+    }
+  },
+  "metadata": {
+    "status": "success",
+    "data": {
+      "source": "lrclib",
+      "artist": "Coldplay",
+      "title": "Yellow",
+      "lyrics": "Look at the stars\nLook how they shine for you",
+      "hasTimestamps": false
+    },
+    "metadata": {
+      "title": "Yellow",
+      "artist": "Coldplay",
+      "album": "Parachutes"
+    }
+  }
+}
