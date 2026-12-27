@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from datetime import datetime, timezone
@@ -43,6 +44,11 @@ def redis_status() -> str:
         return "connected"
     except Exception:
         return "error"
+
+
+async def aredis_status() -> str:
+    """Async off-loop wrapper around ``redis_status()``."""
+    return await asyncio.to_thread(redis_status)
 
 
 def build_cache_stats_payload(*, include_details: bool = False) -> dict:
@@ -128,11 +134,12 @@ def capabilities():
 
 
 @router.get("/v2/health", tags=["Meta"], summary="Provider breakers, quotas and cache", dependencies=[Depends(rate_limit)])
-def health_v2(request: Request):
+async def health_v2(request: Request):
     """Provider/cache health summary; full internals require an admin key."""
     from .admin import is_admin_request
 
-    return build_health_v2_payload(include_details=is_admin_request(request, record_failure=False))
+    include = is_admin_request(request, record_failure=False)
+    return await asyncio.to_thread(build_health_v2_payload, include_details=include)
 
 
 @router.get("/health", tags=["Meta"], summary="Liveness probe")
@@ -151,9 +158,7 @@ async def health():
 @router.get("/health/ready", tags=["Meta"], summary="Readiness probe")
 async def readiness():
     """Readiness probe: report optional Redis connectivity, never fail on it."""
-    from starlette.concurrency import run_in_threadpool
-
-    state = await run_in_threadpool(redis_status)
+    state = await aredis_status()
     return {
         "status": "ready",
         "version": __version__,
