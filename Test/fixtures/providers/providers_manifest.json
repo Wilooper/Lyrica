@@ -1,0 +1,185 @@
+{
+  "_meta": {
+    "description": "Saved provider fixture manifest for Lyrica v2 refactor characterization tests.",
+    "all_origins": "hand-made",
+    "note": "No real upstream HTTP dumps were previously checked into the repo. Every provider below is explicitly tagged origin='hand-made'."
+  },
+  "providers": {
+    "lrclib": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "lrcmux": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "lrc_red": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "genius": {
+      "origin": "hand-made",
+      "tiers": ["plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": null,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "ytmusic": {
+      "origin": "hand-made",
+      "tiers": ["line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "kugou": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "melon": {
+      "origin": "hand-made",
+      "tiers": ["plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": null,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "better_lyrics": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "qqmusic": {
+      "origin": "hand-made",
+      "tiers": ["line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "kuwo": {
+      "origin": "hand-made",
+      "tiers": ["line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "petitlyrics": {
+      "origin": "hand-made",
+      "tiers": ["plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": null,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "vibe": {
+      "origin": "hand-made",
+      "tiers": ["line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "lyricsovh": {
+      "origin": "hand-made",
+      "tiers": ["plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": null,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "genie": {
+      "origin": "hand-made",
+      "tiers": ["plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": null,
+        "tier": "plain",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "unison": {
+      "origin": "hand-made",
+      "tiers": ["word", "line", "plain"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    },
+    "apple_music": {
+      "origin": "hand-made",
+      "tiers": ["syllable", "word", "line"],
+      "expected": {
+        "title": "Yellow",
+        "artist": "Coldplay",
+        "duration": 269,
+        "tier": "line",
+        "lyrics_substr": "Look at the stars"
+      }
+    }
+  }
+}
