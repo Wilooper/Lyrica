@@ -1,0 +1,24 @@
+{
+  "provider": "lrclib",
+  "artist": "Coldplay",
+  "song": "Yellow",
+  "timestamps": true,
+  "ok": true,
+  "error": null,
+  "result_meta": {
+    "source": "lrclib",
+    "artist": "Coldplay",
+    "title": "Yellow",
+    "duration": 267.0,
+    "hasTimestamps": true
+  },
+  "steps": [
+    {
+      "method": "GET",
+      "url": "https://lrclib.net/api/get?track_name=Yellow&artist_name=Coldplay",
+      "status_code": 200,
+      "content_type": "application/json",
+      "body": "{\"id\": 16232, \"name\": \"Yellow\", \"trackName\": \"Yellow\", \"artistName\": \"Coldplay\", \"albumName\": \"Yellow - Single\", \"duration\": 267.0, \"instrumental\": false, \"hasWordSync\": true, \"plainLyrics\": \"Placeholder line 01\\nPlaceholder line 02\\nPlaceholder line 04\\nPlaceholder line 06\\nPlaceholder line 07\\nPlaceholder line 08\\nPlaceholder line 09\\nPlaceholder line 11\\nPlaceholder line 13\\nPlaceholder line 14\\nPlaceholder line 15\\nPlaceholder line 17\\nPlaceholder line 18\\nPlaceholder line 19\\nPlaceholder line 21\\nPlaceholder line 24\\nPlaceholder line 25\\nPlaceholder line 26\\nPlaceholder line 27\\nPlaceholder line 28\\nPlaceholder line 29\\nPlaceholder line 30\\nPlaceholder line 31\\nPlaceholder line 33\\nPlaceholder line 34\\nPlaceholder line 35\\nPlaceholder line 36\\nPlaceholder line 39\\nPlaceholder line 40\\nPlaceholder line 41\\nPlaceholder line 42\\nPlaceholder line 43\\nPlaceholder line 44\\nPlaceholder line 45\\nPlaceholder line 46\\nPlaceholder line 47\\nPlaceholder line 48\", \"syncedLyrics\": \"[00:35.66]Placeholder line 01\\n[00:38.46]Placeholder line 02\\n[00:40.36]\\n[00:44.17]Placeholder line 04\\n[00:45.27]\\n[00:49.66]Placeholder line 06\\n[00:52.66]Placeholder line 07\\n[00:55.42]Placeholder line 08\\n[01:00.69]Placeholder line 09\\n[01:03.54]\\n[01:06.24]Placeholder line 11\\n[01:10.65]\\n[01:13.25]Placeholder line 13\\n[01:17.25]Placeholder line 14\\n[01:22.48]Placeholder line 15\\n[01:26.65]\\n[01:30.73]Placeholder line 17\\n[01:36.72]Placeholder line 18\\n[01:42.34]Placeholder line 19\\n[01:45.79]\\n[01:50.51]Placeholder line 21\\n[01:54.90]\\n[01:56.72]\\n[02:15.48]Placeholder line 24\\n[02:18.18]Placeholder line 25\\n[02:23.32]Placeholder line 26\\n[02:29.14]Placeholder line 27\\n[02:32.03]Placeholder line 28\\n[02:34.91]Placeholder line 29\\n[02:40.30]Placeholder line 30\\n[02:45.91]Placeholder line 31\\n[02:49.89]\\n[02:53.74]Placeholder line 33\\n[02:59.77]Placeholder line 34\\n[03:05.35]Placeholder line 35\\n[03:13.63]Placeholder line 36\\n[03:15.40]\\n[03:19.14]\\n[03:37.82]Placeholder line 39\\n[03:41.18]Placeholder line 40\\n[03:46.70]Placeholder line 41\\n[03:52.11]Placeholder line 42\\n[03:57.84]Placeholder line 43\\n[04:03.26]Placeholder line 44\\n[04:09.07]Placeholder line 45\\n[04:11.90]Placeholder line 46\\n[04:14.33]Placeholder line 47\\n[04:19.99]Placeholder line 48\\n[04:24.58]\", \"lyricsfile\": \"version: '1.0'\\nmetadata:\\n  title: Placeholder\\n  artist: Placeholder\\nlines:\\n- text: Placeholder line 01\\n  start_ms: 1000\\n  end_ms: 3000\\n\"}"
+    }
+  ]
+}

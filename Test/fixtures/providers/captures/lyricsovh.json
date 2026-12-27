@@ -1,0 +1,24 @@
+{
+  "provider": "lyricsovh",
+  "artist": "Coldplay",
+  "song": "Yellow",
+  "timestamps": false,
+  "ok": true,
+  "error": null,
+  "result_meta": {
+    "source": "lyricsovh",
+    "artist": "Coldplay",
+    "title": "Yellow",
+    "duration": null,
+    "hasTimestamps": false
+  },
+  "steps": [
+    {
+      "method": "GET",
+      "url": "https://api.lyrics.ovh/v1/Coldplay/Yellow",
+      "status_code": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"lyrics\": \"Placeholder line 01\\nPlaceholder line 02\\nPlaceholder line 03\\nPlaceholder line 04\\nPlaceholder line 05\\nPlaceholder line 06\\nPlaceholder line 07\\nPlaceholder line 08\\nPlaceholder line 09\\nPlaceholder line 10\\nPlaceholder line 11\\nPlaceholder line 12\\nPlaceholder line 13\\nPlaceholder line 14\\nPlaceholder line 15\\nPlaceholder line 16\\nPlaceholder line 17\\nPlaceholder line 18\\nPlaceholder line 19\\nPlaceholder line 20\\nPlaceholder line 21\\nPlaceholder line 22\\nPlaceholder line 23\\nPlaceholder line 24\\nPlaceholder line 25\\nPlaceholder line 26\\nPlaceholder line 27\\nPlaceholder line 28\\nPlaceholder line 29\\nPlaceholder line 30\\nPlaceholder line 31\\nPlaceholder line 32\\nPlaceholder line 33\\nPlaceholder line 34\\nPlaceholder line 35\\nPlaceholder line 36\\nPlaceholder line 37\\nPlaceholder line 38\\nPlaceholder line 39\\nPlaceholder line 40\"}"
+    }
+  ]
+}

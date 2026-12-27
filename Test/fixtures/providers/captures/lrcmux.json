@@ -1,0 +1,24 @@
+{
+  "provider": "lrcmux",
+  "artist": "Adele",
+  "song": "Hello",
+  "timestamps": true,
+  "ok": true,
+  "error": null,
+  "result_meta": {
+    "source": "lrcmux",
+    "artist": "Adele",
+    "title": "Hello",
+    "duration": 295,
+    "hasTimestamps": true
+  },
+  "steps": [
+    {
+      "method": "GET",
+      "url": "https://api.lrcmux.dev/get?artist=Adele&title=Hello&format=json&level=line",
+      "status_code": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"track\": {\"cover\": {\"small\": \"https://cdn-images.dzcdn.net/images/cover/eaeadce7932a97533fe495881d2fcd7a/56x56-000000-80-0-0.jpg\", \"medium\": \"https://cdn-images.dzcdn.net/images/cover/eaeadce7932a97533fe495881d2fcd7a/250x250-000000-80-0-0.jpg\", \"big\": \"https://cdn-images.dzcdn.net/images/cover/eaeadce7932a97533fe495881d2fcd7a/500x500-000000-80-0-0.jpg\"}, \"isrc\": \"GBBKS1500214\", \"title\": \"Hello\", \"artist\": \"Adele\", \"album\": \"25\", \"duration\": 295}, \"meta\": {\"source\": {\"id\": \"deezer\", \"name\": \"Deezer\", \"url\": \"https://www.deezer.com\"}, \"level\": \"line\"}, \"lines\": [{\"text\": \"Hello, it's me\", \"start\": 6300, \"end\": 9412}, {\"text\": \"I was wondering if after all these years you'd like to meet\", \"start\": 11900, \"end\": 17725}, {\"text\": \"To go over everything\", \"start\": 17937, \"end\": 22037}, {\"text\": \"They say that time's supposed to heal ya, but I ain't done much healing\", \"start\": 23537, \"end\": 29762}, {\"text\": \"Hello, can you hear me?\", \"start\": 30662, \"end\": 34337}, {\"text\": \"I'm in California dreaming about who we used to be\", \"start\": 36212, \"end\": 41337}, {\"text\": \"When we were younger and free\", \"start\": 42072, \"end\": 45960}, {\"text\": \"I've forgotten how it felt before the world fell at our feet\", \"start\": 48425, \"end\": 53925}, {\"text\": \"There's such a difference between us\", \"start\": 53987, \"end\": 60412}, {\"text\": \"And a million miles\", \"start\": 60550, \"end\": 65875}, {\"text\": \"Hello from the other side\", \"start\": 67200, \"end\": 72250}, {\"text\": \"I must've called a thousand times\", \"start\": 72962, \"end\": 78150}, {\"text\": \"To tell you I'm sorry for everything that I've done\", \"start\": 78425, \"end\": 84075}, {\"text\": \"But when I call, you never seem to be home\", \"start\": 84150, \"end\": 90412}, {\"text\": \"Hello from the outside\", \"start\": 91500, \"end\": 96725}, {\"text\": \"At least I can say that I've tried\", \"start\": 97262, \"end\": 102362}, {\"text\": \"To tell you I'm sorry for breaking your heart\", \"start\": 102675, \"end\": 108375}, {\"text\": \"But it don't matter, it clearly doesn't tear you apart anymore\", \"start\": 108482, \"end\": 115607}, {\"text\": \"Hello, how are you?\", \"start\": 121917, \"end\": 125567}, {\"text\": \"It's so typical of me to talk about myself, I'm sorry\", \"start\": 127250, \"end\": 133212}, {\"text\": \"I hope that you're well\", \"start\": 133762, \"end\": 137650}, {\"text\": \"Did you ever make it out of that town where nothing ever happened?\", \"start\": 139387, \"end\": 145387}, {\"text\": \"It's no secret that the both of us\", \"start\": 145550, \"end\": 151887}, {\"text\": \"Are running out of time\", \"start\": 152030, \"end\": 154755}, {\"text\": \"So hello from the other side (other side)\", \"start\": 157987, \"end\": 163575}]}"
+    }
+  ]
+}

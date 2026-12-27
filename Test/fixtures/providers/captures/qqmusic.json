@@ -1,0 +1,31 @@
+{
+  "provider": "qqmusic",
+  "artist": "Coldplay",
+  "song": "Yellow",
+  "timestamps": true,
+  "ok": true,
+  "error": null,
+  "result_meta": {
+    "source": "qqmusic",
+    "artist": "Coldplay",
+    "title": "Yellow",
+    "duration": null,
+    "hasTimestamps": true
+  },
+  "steps": [
+    {
+      "method": "GET",
+      "url": "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=Yellow+Coldplay&format=json",
+      "status_code": 200,
+      "content_type": "text/html;charset=utf-8",
+      "body": "{\"code\": 0, \"data\": {\"album\": {\"count\": 0, \"itemlist\": [], \"name\": \"专辑\", \"order\": 2, \"type\": 3}, \"mv\": {\"count\": 1, \"itemlist\": [{\"docid\": \"181118\", \"id\": \"181118\", \"mid\": \"0026mZe00vY2V5\", \"name\": \"Yellow\", \"singer\": \"Coldplay\", \"vid\": \"r0016qupcwh\"}], \"name\": \"MV\", \"order\": 3, \"type\": 4}, \"singer\": {\"count\": 0, \"itemlist\": [], \"name\": \"歌手\", \"order\": 1, \"type\": 2}, \"song\": {\"count\": 2, \"itemlist\": [{\"docid\": \"2156514\", \"id\": \"2156514\", \"mid\": \"000Z74wD1h9F10\", \"name\": \"Yellow\", \"singer\": \"Coldplay\"}, {\"docid\": \"253750515\", \"id\": \"253750515\", \"mid\": \"002Vj0HY4ZUCfL\", \"name\": \"Yellow(Coldplay)[Fingerstyle]\", \"singer\": \"Daniel Padim\"}], \"name\": \"单曲\", \"order\": 0, \"type\": 1}}, \"subcode\": 0}"
+    },
+    {
+      "method": "GET",
+      "url": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=000Z74wD1h9F10&format=json&nobase64=1&g_tk=5381",
+      "status_code": 200,
+      "content_type": "text/html;charset=utf-8",
+      "body": "{\"retcode\": 0, \"code\": 0, \"subcode\": 0, \"lyric\": \"Placeholder line 01\\nPlaceholder line 02\\nPlaceholder line 03\\nPlaceholder line 04\\nPlaceholder line 05\\n[00:00.00]Placeholder line 06\\n[00:08.39]Placeholder line 07\\n[00:16.79]Placeholder line 08\\n[00:25.18]Placeholder line 09\\n[00:33.58]Placeholder line 10\\n[00:36.30]Placeholder line 11\\n[00:41.81]Placeholder line 12\\n[00:47.41]Placeholder line 13\\n[00:50.22]Placeholder line 14\\n[00:52.89]Placeholder line 15\\n[00:58.39]Placeholder line 16\\n[01:04.00]Placeholder line 17\\n[01:09.46]Placeholder line 18\\n[01:15.02]Placeholder line 19\\n[01:20.63]Placeholder line 20\\n[01:29.18]Placeholder line 21\\n[01:31.71]Placeholder line 22\\n[01:34.65]Placeholder line 23\\n[01:40.19]Placeholder line 24\\n[01:48.18]Placeholder line 25\\n[02:13.08]Placeholder line 26\\n[02:15.95]Placeholder line 27\\n[02:21.42]Placeholder line 28\\n[02:27.02]Placeholder line 29\\n[02:29.77]Placeholder line 30\\n[02:32.50]Placeholder line 31\\n[02:37.99]Placeholder line 32\\n[02:43.72]Placeholder line 33\\n[02:52.14]Placeholder line 34\\n[02:54.51]Placeholder line 35\\n[02:57.68]Placeholder line 36\\n[03:03.00]Placeholder line 37\\n[03:05.77]Placeholder line 38\\n[03:11.11]Placeholder line 39\\n[03:35.26]Placeholder line 40\\n[03:38.83]Placeholder line 41\\n[03:44.45]Placeholder line 42\\n[03:49.92]Placeholder line 43\\n[03:55.44]Placeholder line 44\\n[04:00.96]Placeholder line 45\\n[04:06.58]Placeholder line 46\\n[04:09.37]Placeholder line 47\\n[04:12.09]Placeholder line 48\\n[04:17.71]Placeholder line 49\", \"trans\": \"\"}"
+    }
+  ]
+}
