@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from src import __version__
 from src.cache import cache_stats, get_redis_client
@@ -25,8 +25,65 @@ router = APIRouter()
 _STARTED_AT = time.time()
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 def _is_production() -> bool:
     return os.getenv("LYRICA_ENV", "").lower() == "production"
+
+
+def redis_status() -> str:
+    """Return Redis connectivity status: 'connected', 'disconnected', or 'error'."""
+    rc = get_redis_client()
+    if rc is None:
+        return "disconnected"
+    try:
+        rc.ping()
+        return "connected"
+    except Exception:
+        return "error"
+
+
+def build_cache_stats_payload(*, include_details: bool = False) -> dict:
+    """Build cache statistics payload, redacting internals unless include_details=True."""
+    raw = cache_stats()
+    if include_details:
+        return dict(raw)
+    redis_info = raw.get("redis_l2") if isinstance(raw.get("redis_l2"), dict) else {}
+    return {
+        "backend": raw.get("backend"),
+        "redis_l2": {"connected": bool(redis_info.get("connected", False))},
+    }
+
+
+def build_providers_health_payload(*, include_details: bool = False) -> dict:
+    """Build provider health map, redacting quotas/RPM/tokens/errors unless include_details=True."""
+    snap = providers.snapshot()
+    if include_details:
+        return snap
+    return {
+        name: {
+            "state": info.get("state", "healthy"),
+            "disabled": bool(info.get("disabled", False)),
+        }
+        for name, info in snap.items()
+    }
+
+
+def build_health_v2_payload(*, include_details: bool = False) -> dict:
+    """Build /v2/health response payload, redacting internals for non-admin callers."""
+    payload: dict = {
+        "v": 2,
+        "status": "ok",
+        "providers": build_providers_health_payload(include_details=include_details),
+        "cache": build_cache_stats_payload(include_details=include_details),
+        "timestamp": _now(),
+    }
+    if include_details:
+        payload["singleflight"] = singleflight.stats()
+        payload["negative_cache"] = negative_cache.stats()
+    return payload
 
 
 def provider_details() -> dict:
@@ -71,19 +128,11 @@ def capabilities():
 
 
 @router.get("/v2/health", tags=["Meta"], summary="Provider breakers, quotas and cache", dependencies=[Depends(rate_limit)])
-def health_v2():
-    """Provider breaker/quota state, queue stats, and cache stats."""
-    stats = cache_stats()
-    stats.pop("cache_dir", None)
-    return {
-        "v": 2,
-        "status": "ok",
-        "providers": providers.snapshot(),
-        "singleflight": singleflight.stats(),
-        "negative_cache": negative_cache.stats(),
-        "cache": stats,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
+def health_v2(request: Request):
+    """Provider/cache health summary; full internals require an admin key."""
+    from .admin import is_admin_request
+
+    return build_health_v2_payload(include_details=is_admin_request(request, record_failure=False))
 
 
 @router.get("/health", tags=["Meta"], summary="Liveness probe")
@@ -95,7 +144,7 @@ async def health():
         "service": "Lyrica",
         "mode": "production" if _is_production() else "development",
         "uptime_seconds": round(time.time() - _STARTED_AT, 1),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": _now(),
     }
 
 
@@ -104,18 +153,11 @@ async def readiness():
     """Readiness probe: report optional Redis connectivity, never fail on it."""
     from starlette.concurrency import run_in_threadpool
 
-    redis_ok = False
-    try:
-        rc = get_redis_client()
-        if rc:
-            await run_in_threadpool(rc.ping)
-            redis_ok = True
-    except Exception:
-        pass
+    state = await run_in_threadpool(redis_status)
     return {
         "status": "ready",
         "version": __version__,
         "service": "Lyrica",
-        "redis": "connected" if redis_ok else "unavailable",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "redis": "connected" if state == "connected" else "unavailable",
+        "timestamp": _now(),
     }
