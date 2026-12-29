@@ -1,0 +1,187 @@
+"""Step 3 tests for Provider contract, ScopedHttp, executor, hedging, and LegacyFetcherAdapter."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from src.core import providers
+from src.manager.adapter import LegacyFetcherAdapter
+from src.manager.executor import execute_provider, execute_with_hedging
+from src.manager.http import ScopedHttp, resolve_credentials
+from src.providers.contract import (
+    Candidate,
+    CredentialSpec,
+    Provider,
+    ProviderTimeout,
+    Query,
+    RawLyrics,
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_providers(monkeypatch):
+    monkeypatch.setattr(providers, "_ensure_disk_loaded", lambda: None)
+    monkeypatch.setattr(providers, "load_provider_state_redis", lambda name: None)
+    monkeypatch.setattr(providers, "save_provider_state_redis", lambda *a, **k: None)
+    monkeypatch.setattr(providers, "redis_try_acquire_bucket", lambda *a, **k: None)
+    monkeypatch.setattr(providers, "redis_refund_token", lambda *a, **k: None)
+    providers.reset()
+    yield
+    providers.reset()
+
+
+def test_scoped_http_injects_auth_only_on_allowed_hosts(monkeypatch):
+    monkeypatch.setenv("TEST_PROV_TOKEN", "secret-token-12345")
+    spec = CredentialSpec(
+        name="test_token",
+        env_vars=("TEST_PROV_TOKEN",),
+        allowed_hosts=("api.example.com",),
+        header="Authorization",
+        scheme="Bearer",
+        required=True,
+    )
+    assert resolve_credentials((spec,)) == (True, [])
+    http = ScopedHttp("test_prov", credentials=(spec,), proxy_url="")
+
+    h_ok = http._build_headers("https://api.example.com/v1/search", None)
+    assert h_ok["Authorization"] == "Bearer secret-token-12345"
+
+    h_sub = http._build_headers("https://sub.api.example.com/v1/search", None)
+    assert h_sub["Authorization"] == "Bearer secret-token-12345"
+
+    h_other = http._build_headers("https://evil.example.org/redirect", None)
+    assert "Authorization" not in h_other
+
+
+def test_optional_vs_required_credentials(monkeypatch):
+    monkeypatch.delenv("OPT_TOKEN", raising=False)
+    monkeypatch.delenv("REQ_TOKEN", raising=False)
+    opt = CredentialSpec(
+        name="genius_token",
+        env_vars=("OPT_TOKEN",),
+        allowed_hosts=("api.genius.com",),
+        header="Authorization",
+        scheme="Bearer",
+        required=False,
+    )
+    req = CredentialSpec(
+        name="apple_dev_token",
+        env_vars=("REQ_TOKEN",),
+        allowed_hosts=("amp-api.music.apple.com",),
+        header="Authorization",
+        scheme="Bearer",
+        required=True,
+    )
+    assert resolve_credentials((opt,)) == (True, [])
+    assert resolve_credentials((req,)) == (False, ["apple_dev_token"])
+
+
+class _DummyProvider:
+    name = "dummy_new"
+    sequence_id = 99
+    tiers = frozenset({"line", "plain"})
+    regions = ()
+    scripts = ()
+    default_rpm = 60
+    default_timeout_s = 5.0
+    credentials = ()
+
+    def __init__(self, mode: str):
+        self.mode = mode
+
+    async def search(self, query: Query, http):
+        if self.mode == "timeout":
+            raise ProviderTimeout("upstream timeout")
+        if self.mode == "miss":
+            return []
+        if self.mode == "wrong":
+            return [Candidate(id="1", title="Other Song", artists=("Other Artist",), lyrics=RawLyrics(text="x\ny"))]
+        if self.mode == "slow_ok":
+            await asyncio.sleep(2.0)
+        return [
+            Candidate(
+                id="42",
+                title=query.song,
+                artists=(query.artist,),
+                duration_ms=267_000,
+                lyrics=RawLyrics(
+                    text="Look at the stars\nLook how they shine for you",
+                    timed_lines=[
+                        {"id": "lrc_0", "text": "Look at the stars", "start_time": 1000, "end_time": 4000},
+                        {"id": "lrc_1", "text": "Look how they shine for you", "start_time": 4000, "end_time": 8000},
+                    ],
+                    tier="line",
+                ),
+            )
+        ]
+
+    async def get_lyrics(self, candidate: Candidate, tier: str, http):
+        return candidate.lyrics
+
+
+def test_executor_manager_result_found_not_found_incomplete():
+    q = Query(artist="Coldplay", song="Yellow", want_tier="line")
+
+    assert isinstance(_DummyProvider("ok"), Provider)
+
+    found = asyncio.run(execute_provider(_DummyProvider("ok"), q))
+    assert found.status == "found"
+    assert found.source == "dummy_new"
+    assert found.tier == "line"
+
+    miss = asyncio.run(execute_provider(_DummyProvider("miss"), q))
+    assert miss.status == "not_found"
+
+    err = asyncio.run(execute_provider(_DummyProvider("timeout"), q))
+    assert err.status == "incomplete"
+
+    wrong = asyncio.run(execute_provider(_DummyProvider("wrong"), q))
+    assert wrong.status == "incomplete"
+
+
+def test_executor_hedges_to_second_provider():
+    slow = _DummyProvider("slow_ok")
+    slow.name = "slow_p"
+    fast = _DummyProvider("ok")
+    fast.name = "fast_p"
+
+    res = asyncio.run(
+        execute_with_hedging(
+            [slow, fast],
+            Query(artist="Coldplay", song="Yellow", want_tier="line"),
+            deadline_s=3.0,
+            hedge_delay_s=0.1,
+            max_parallel=2,
+        )
+    )
+    assert res.status == "found"
+    assert res.source == "fast_p"
+
+
+def test_legacy_fetcher_adapter_matches_provider_protocol():
+    class _Legacy:
+        source_name = "legacy_fake"
+        tiers = ("line", "plain")
+        regions = ()
+        scripts = ()
+
+        async def fetch(self, artist, song, timestamps=False):
+            return {
+                "source": "legacy_fake",
+                "artist": artist,
+                "title": song,
+                "duration": 200,
+                "lyrics": "First line of lyrics\nSecond line of lyrics",
+                "hasTimestamps": timestamps,
+                "timed_lyrics": [
+                    {"id": "lrc_0", "text": "First line of lyrics", "start_time": 1000, "end_time": 3000},
+                ],
+            }
+
+    adapted = LegacyFetcherAdapter(_Legacy(), sequence_id=98)
+    assert isinstance(adapted, Provider)
+    res = asyncio.run(execute_provider(adapted, Query(artist="Coldplay", song="Yellow", want_tier="line")))
+    assert res.status == "found"
+    assert res.source == "legacy_fake"
