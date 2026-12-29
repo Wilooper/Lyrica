@@ -284,3 +284,18 @@ def test_kugou_provider_replays_captured_trace():
     assert raw.tier == "word"
     assert raw.timed_lines and raw.timed_lines[0]["words"]
     assert "Placeholder line 01" in raw.text
+
+
+def test_all_16_registered_providers_satisfy_protocol():
+    from src.providers.registry import ALL_PROVIDERS, PROVIDERS_BY_ID, PROVIDERS_BY_NAME
+
+    assert len(ALL_PROVIDERS) == 16
+    assert len(PROVIDERS_BY_NAME) == 16
+    assert len(PROVIDERS_BY_ID) == 16
+    for prov in ALL_PROVIDERS:
+        assert isinstance(prov, Provider)
+        assert prov.sequence_id > 0
+        assert prov.default_rpm > 0
+        assert prov.default_timeout_s > 0
+        assert prov.default_concurrency > 0
+        assert isinstance(prov.proxy_default, bool)
