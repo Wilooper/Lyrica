@@ -127,3 +127,36 @@ def test_redis_breaker_state_persists_after_restart(tmp_path, monkeypatch):
     assert loaded is not None
     assert loaded["state"]["state"] == "disabled"
     assert loaded["state"]["disabled_reason"] == "ci restart persistence check"
+
+
+def test_redis_stores_lyrics_cache_and_negative_cache(tmp_path, monkeypatch):
+    from src import cache
+    from src.core.negative_cache import negative_cache
+
+    monkeypatch.setattr(cache, "CACHE_DIR", str(tmp_path))
+    cache._MEMORY_CACHE.clear()
+    negative_cache.clear()
+
+    # 1. Lyrics cache round-trip via Redis L2
+    key = cache.make_lyrics_cache_key("CIArtist", f"CISong_{int(time.time() * 1000)}")
+    payload = {
+        "status": "success",
+        "data": {
+            "source": "lrclib",
+            "artist": "CIArtist",
+            "title": "CISong",
+            "lyrics": "Line one of cached lyrics\nLine two of cached lyrics",
+        },
+    }
+    cache.save_raw(key, payload, "plain", source="lrclib")
+    cache._MEMORY_CACHE.clear()  # force L2/L3 reload
+    loaded = cache.load_raw(key)
+    assert loaded is not None
+    assert loaded[1] == "plain"
+
+    # 2. Negative cache round-trip via Redis L2
+    neg_key = f"ci_neg_{int(time.time() * 1000)}"
+    negative_cache.set(neg_key, "not_found", ttl=120)
+    with negative_cache._lock:
+        negative_cache._entries.clear()
+    assert negative_cache.get(neg_key) == "not_found"

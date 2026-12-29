@@ -211,15 +211,15 @@ def get_similarity_ratio(s1: str, s2: str) -> float:
     return sim
 
 
-def _adaptive_threshold(text: str, base: float) -> float:
+def _adaptive_threshold(text: str, base: float, *, min_floor: float = 0.40) -> float:
     """Lower threshold for short strings to avoid unfair rejections."""
     n = len(normalize_string(text))
     if n <= 4:
-        return max(0.40, base - 0.35)
+        return max(min_floor, base - 0.35)
     if n <= 6:
-        return max(0.50, base - 0.20)
+        return max(min_floor, base - 0.20)
     if n <= 10:
-        return max(0.60, base - 0.10)
+        return max(min_floor, base - 0.10)
     return base
 
 
@@ -420,7 +420,7 @@ def validate_lyrics_match(
     # ── Cross-script ──────────────────────────────────────────────────────────
     # Titles in different scripts cannot be compared, so the artist must match.
     if _has_non_latin(norm_req_song) != _has_non_latin(ret_song):
-        artist_min = _adaptive_threshold(requested_artist, threshold)
+        artist_min = _adaptive_threshold(requested_artist, threshold, min_floor=0.60)
         best = max(
             (get_similarity_ratio(req, ret) for req in req_artists for ret in ret_artists),
             default=0.0,
@@ -431,8 +431,8 @@ def validate_lyrics_match(
         return _reject("Cross-script title and artist does not match", ret_artists, ret_song)
 
     # ── Adaptive thresholds ───────────────────────────────────────────────────
-    song_thresh   = _adaptive_threshold(requested_song,   threshold)
-    artist_thresh = _adaptive_threshold(requested_artist, threshold)
+    song_thresh   = _adaptive_threshold(requested_song,   threshold, min_floor=0.40)
+    artist_thresh = _adaptive_threshold(requested_artist, threshold, min_floor=0.60)
 
     # ── Song check ────────────────────────────────────────────────────────────
     song_sim  = get_similarity_ratio(norm_req_song, ret_song)
@@ -478,8 +478,8 @@ def validate_lyrics_match(
                 method = "Direct similarity"
                 break
 
-            # B: requested artist is a substring of returned artist/credit string
-            if len(req) >= 3 and req in raw_ret_str:
+            # B: requested artist is a whole-word match inside returned artist/credit string
+            if len(req) >= 3 and re.search(rf'\b{re.escape(req)}\b', raw_ret_str):
                 found = True
                 method = "Substring match"
                 break
@@ -491,10 +491,10 @@ def validate_lyrics_match(
                 method = "Featured in title"
                 break
 
-            # D: returned artist/credit is a substring of the requested artist
+            # D: returned artist/credit is a whole-word match inside the requested artist
             #    (reversed collab: "21 Savage" in "21 Savage & Post Malone")
             norm_req_full = normalize_string(requested_artist)
-            if any(len(r) >= 3 and r in norm_req_full for r in all_ret_artists):
+            if any(len(r) >= 3 and re.search(rf'\b{re.escape(r)}\b', norm_req_full) for r in all_ret_artists):
                 found = True
                 method = "Reversed collab"
                 break
