@@ -199,3 +199,46 @@ def test_unified_proxy_policy_and_override(monkeypatch):
     monkeypatch.setenv("LYRICA_PROXY_SOURCES", "lrclib,unison")
     assert should_use_proxy("lrclib", proxy_default=False) is True
     assert should_use_proxy("qqmusic", proxy_default=True) is False
+
+
+def test_qqmusic_provider_replays_captured_trace(monkeypatch):
+    import json
+    from pathlib import Path
+    import httpx
+    from src.providers.qqmusic import QQMusicProvider
+
+    cap = json.loads(
+        (Path(__file__).parent / "fixtures" / "providers" / "captures" / "qqmusic.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    prov = QQMusicProvider()
+    assert isinstance(prov, Provider)
+    steps = list(cap["steps"])
+    idx = {"i": 0}
+
+    class _MockHttp:
+        async def get(self, url, *, params=None, headers=None, timeout=None, allow_404=False):
+            s = steps[idx["i"]]
+            idx["i"] += 1
+            return httpx.Response(
+                int(s["status_code"]),
+                headers={"content-type": s.get("content_type", "")},
+                text=s["body"],
+                request=httpx.Request("GET", url),
+            )
+
+        async def post(self, url, *, json=None, data=None, headers=None, timeout=None, allow_404=False):
+            return await self.get(url, headers=headers, timeout=timeout, allow_404=allow_404)
+
+    q = Query(artist=cap["artist"], song=cap["song"], want_tier="line")
+    cands = asyncio.run(prov.search(q, _MockHttp()))
+    assert cands
+    assert cands[0].title == "Yellow"
+    assert "Coldplay" in cands[0].artists
+
+    raw = asyncio.run(prov.get_lyrics(cands[0], "line", _MockHttp()))
+    assert raw is not None
+    assert raw.tier == "line"
+    assert len(raw.timed_lines) >= 40
+    assert "Placeholder line" in raw.text
