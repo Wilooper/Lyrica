@@ -59,6 +59,7 @@ async def execute_provider(
         provider.name,
         credentials=provider.credentials,
         default_timeout_s=timeout_s or provider.default_timeout_s,
+        proxy_default=getattr(provider, "proxy_default", False),
     )
     deadline = timeout_s or provider.default_timeout_s
     t0 = time.perf_counter()

@@ -20,6 +20,8 @@ class LegacyFetcherAdapter:
         sequence_id: int = 0,
         default_rpm: int = 30,
         default_timeout_s: float = 20.0,
+        default_concurrency: int = 4,
+        proxy_default: bool = False,
         credentials: tuple[CredentialSpec, ...] = (),
     ) -> None:
         self._fetcher = fetcher
@@ -30,6 +32,8 @@ class LegacyFetcherAdapter:
         self.scripts = tuple(getattr(fetcher, "scripts", ()))
         self.default_rpm = default_rpm
         self.default_timeout_s = default_timeout_s
+        self.default_concurrency = default_concurrency
+        self.proxy_default = proxy_default
         self.credentials = credentials
 
     async def search(self, query: Query, http: Http) -> list[Candidate]:

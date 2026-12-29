@@ -137,6 +137,8 @@ class Provider(Protocol):
     scripts: tuple[str, ...]
     default_rpm: int
     default_timeout_s: float
+    default_concurrency: int
+    proxy_default: bool
     credentials: tuple[CredentialSpec, ...]
 
     async def search(self, query: Query, http: Http) -> list[Candidate]: ...

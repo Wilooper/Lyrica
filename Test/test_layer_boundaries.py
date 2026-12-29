@@ -46,6 +46,9 @@ def test_providers_only_import_contract_and_stdlib():
             continue
         text = path.read_text(encoding="utf-8")
         assert "AsyncClient(" not in text, f"{path}: providers must not create httpx.AsyncClient"
+        assert "os.getenv" not in text and "os.environ" not in text, (
+            f"{path}: providers must not read environment variables directly"
+        )
         for mod in _imports_in(path):
             assert not mod.startswith(forbidden_prefixes), (
                 f"{path}: forbidden import {mod!r} inside src/providers/"

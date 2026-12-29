@@ -86,6 +86,8 @@ class _DummyProvider:
     scripts = ()
     default_rpm = 60
     default_timeout_s = 5.0
+    default_concurrency = 4
+    proxy_default = False
     credentials = ()
 
     def __init__(self, mode: str):
@@ -185,3 +187,15 @@ def test_legacy_fetcher_adapter_matches_provider_protocol():
     res = asyncio.run(execute_provider(adapted, Query(artist="Coldplay", song="Yellow", want_tier="line")))
     assert res.status == "found"
     assert res.source == "legacy_fake"
+
+
+def test_unified_proxy_policy_and_override(monkeypatch):
+    from src.infra.proxy import should_use_proxy
+
+    monkeypatch.delenv("LYRICA_PROXY_SOURCES", raising=False)
+    assert should_use_proxy("qqmusic", proxy_default=True) is True
+    assert should_use_proxy("lrclib", proxy_default=False) is False
+
+    monkeypatch.setenv("LYRICA_PROXY_SOURCES", "lrclib,unison")
+    assert should_use_proxy("lrclib", proxy_default=False) is True
+    assert should_use_proxy("qqmusic", proxy_default=True) is False

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from src.core.proxy_policy import proxy_url_for
+from src.infra.proxy import acquire_proxy, mask_proxy_url, report_proxy_outcome
 from src.providers.contract import (
     CredentialSpec,
     ProviderAuthError,
@@ -100,12 +100,17 @@ class ScopedHttp:
         *,
         credentials: tuple[CredentialSpec, ...] = (),
         default_timeout_s: float = 15.0,
+        proxy_default: bool = False,
         proxy_url: str | None = None,
     ) -> None:
         self.provider_name = provider_name
         self._credentials = credentials
         self._default_timeout_s = default_timeout_s
-        self._proxy_url = proxy_url if proxy_url is not None else proxy_url_for(provider_name)
+        self._proxy_url = (
+            proxy_url
+            if proxy_url is not None
+            else acquire_proxy(provider_name, proxy_default=proxy_default)
+        )
         self._secrets: list[str] = []
         self._resolved_creds: list[tuple[CredentialSpec, str]] = []
         for spec in credentials:
@@ -165,6 +170,7 @@ class ScopedHttp:
                     continue
 
                 if resp.status_code == 404 and allow_404:
+                    report_proxy_outcome(self._proxy_url, ok=True)
                     return resp
                 if resp.status_code in (401, 403):
                     raise ProviderAuthError(resp.status_code, f"{self.provider_name}: HTTP {resp.status_code}")
@@ -174,16 +180,29 @@ class ScopedHttp:
                     )
                 if resp.status_code >= 400:
                     raise ProviderHTTPError(resp.status_code, f"{self.provider_name}: HTTP {resp.status_code}")
+                report_proxy_outcome(self._proxy_url, ok=True)
                 return resp
             raise ProviderHTTPError(310, f"{self.provider_name}: too many redirects")
         except (ProviderAuthError, ProviderRateLimited, ProviderHTTPError):
             raise
         except httpx.TimeoutException as exc:
-            raise ProviderTimeout(_redact(str(exc), secrets_tuple) or "timeout") from exc
+            report_proxy_outcome(self._proxy_url, ok=False)
+            msg = _redact(str(exc), secrets_tuple)
+            if self._proxy_url:
+                msg = msg.replace(self._proxy_url, mask_proxy_url(self._proxy_url))
+            raise ProviderTimeout(msg or "timeout") from exc
         except httpx.ConnectError as exc:
-            raise ProviderConnectError(_redact(str(exc), secrets_tuple) or "connect error") from exc
+            report_proxy_outcome(self._proxy_url, ok=False)
+            msg = _redact(str(exc), secrets_tuple)
+            if self._proxy_url:
+                msg = msg.replace(self._proxy_url, mask_proxy_url(self._proxy_url))
+            raise ProviderConnectError(msg or "connect error") from exc
         except httpx.HTTPError as exc:
-            raise ProviderHTTPError(0, _redact(str(exc), secrets_tuple) or "http error") from exc
+            report_proxy_outcome(self._proxy_url, ok=False)
+            msg = _redact(str(exc), secrets_tuple)
+            if self._proxy_url:
+                msg = msg.replace(self._proxy_url, mask_proxy_url(self._proxy_url))
+            raise ProviderHTTPError(0, msg or "http error") from exc
 
     async def get(
         self,

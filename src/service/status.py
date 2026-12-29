@@ -11,6 +11,7 @@ from typing import Any
 
 from src.cache import cache_stats, redis_status
 from src.core import providers
+from src.infra.proxy import proxy_pool_status
 from src.infra.redis_client import redis_ping
 
 
@@ -40,3 +41,7 @@ def admin_hold_provider(name: str, seconds: int = 3600, reason: str = "admin") -
 
 def admin_reset_providers() -> None:
     providers.reset()
+
+
+def get_proxy_pool_status() -> dict[str, Any]:
+    return proxy_pool_status()
