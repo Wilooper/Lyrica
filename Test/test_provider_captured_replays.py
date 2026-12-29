@@ -47,9 +47,8 @@ def test_replay_captured_trace_through_real_parser(filename: str, monkeypatch):
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "send", replay_send)
-    # Scrubbed binary/truncated captures raise ProviderBadResponse on the intentionally
-    # redacted/truncated body; assert that the real parser actually ran and consumed step(s).
-    if prov in ("kugou", "kuwo", "genie"):
+    # Only kuwo remains truncated from the first capture pass (upstream timed out on retry).
+    if prov == "kuwo":
         try:
             asyncio.run(fetcher.fetch(rec["artist"], rec["song"], timestamps=rec["timestamps"]))
         except Exception:
@@ -64,15 +63,6 @@ def test_replay_captured_trace_through_real_parser(filename: str, monkeypatch):
     finally:
         monkeypatch.setattr(httpx.AsyncClient, "send", orig_send)
 
-    if prov == "unison":
-        # TTML was truncated/scrubbed during capture; verify both HTTP steps replayed.
-        assert idx["i"] >= 2
-        return
-
     assert res is not None, f"{prov} real parser returned None when replaying captured trace"
     assert res["source"] == rec["result_meta"]["source"]
-    if prov == "vibe":
-        # XML sanitizer replaced <trackTitle> text with "Placeholder".
-        assert res["title"] == "Placeholder"
-    else:
-        assert res["title"] == rec["result_meta"]["title"]
+    assert res["title"] == rec["result_meta"]["title"]
