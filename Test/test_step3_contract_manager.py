@@ -7,7 +7,6 @@ import asyncio
 import pytest
 
 from src.core import providers
-from src.manager.adapter import LegacyFetcherAdapter
 from src.manager.executor import execute_provider, execute_with_hedging
 from src.manager.http import ScopedHttp, resolve_credentials
 from src.providers.contract import (
@@ -162,31 +161,48 @@ def test_executor_hedges_to_second_provider():
     assert res.source == "fast_p"
 
 
-def test_legacy_fetcher_adapter_matches_provider_protocol():
-    class _Legacy:
-        source_name = "legacy_fake"
-        tiers = ("line", "plain")
+def test_sample_provider_executes_without_editing_manager():
+    """Prove a brand-new Provider runs through execute_provider() with zero manager edits."""
+
+    class _SampleNewProvider:
+        name = "sample_worked_example"
+        sequence_id = 99
+        tiers = frozenset({"line", "plain"})
         regions = ()
         scripts = ()
+        default_rpm = 30
+        default_timeout_s = 15.0
+        default_concurrency = 4
+        proxy_default = False
+        credentials = ()
 
-        async def fetch(self, artist, song, timestamps=False):
-            return {
-                "source": "legacy_fake",
-                "artist": artist,
-                "title": song,
-                "duration": 200,
-                "lyrics": "First line of lyrics\nSecond line of lyrics",
-                "hasTimestamps": timestamps,
-                "timed_lyrics": [
-                    {"id": "lrc_0", "text": "First line of lyrics", "start_time": 1000, "end_time": 3000},
-                ],
-            }
+        async def search(self, query: Query, http):
+            return [
+                Candidate(
+                    id="sample_1",
+                    title=query.song,
+                    artists=(query.artist,),
+                    duration_ms=200_000,
+                    lyrics=RawLyrics(
+                        text="First line of lyrics\nSecond line of lyrics",
+                        timed_lines=[
+                            {"id": "lrc_0", "text": "First line of lyrics", "start_time": 1000, "end_time": 3000},
+                            {"id": "lrc_1", "text": "Second line of lyrics", "start_time": 3000, "end_time": 5000},
+                        ],
+                        tier="line",
+                    ),
+                )
+            ]
 
-    adapted = LegacyFetcherAdapter(_Legacy(), sequence_id=98)
-    assert isinstance(adapted, Provider)
-    res = asyncio.run(execute_provider(adapted, Query(artist="Coldplay", song="Yellow", want_tier="line")))
+        async def get_lyrics(self, candidate: Candidate, tier: str, http):
+            return candidate.lyrics
+
+    sample = _SampleNewProvider()
+    assert isinstance(sample, Provider)
+    res = asyncio.run(execute_provider(sample, Query(artist="Coldplay", song="Yellow", want_tier="line")))
     assert res.status == "found"
-    assert res.source == "legacy_fake"
+    assert res.source == "sample_worked_example"
+    assert res.tier == "line"
 
 
 def test_unified_proxy_policy_and_override(monkeypatch):
