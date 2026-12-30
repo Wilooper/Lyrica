@@ -52,6 +52,9 @@ def run_doctor_sync(*, check_network: bool = True) -> dict[str, Any]:
     ))
 
     for pkg, required in (("fastapi", True), ("uvicorn", True), ("httpx", True), ("orjson", False), ("uvloop", False)):
+        if pkg == "uvloop" and sys.platform == "win32":
+            checks.append(_check("package:uvloop", "OK", "N/A (not supported on Windows)", ""))
+            continue
         present = importlib.util.find_spec(pkg) is not None
         status = "OK" if present else ("FAIL" if required else "WARN")
         fix = "" if present else f"pip install {pkg}"
@@ -103,7 +106,7 @@ def run_doctor_sync(*, check_network: bool = True) -> dict[str, Any]:
         checks.append(_check("redis", "OK", "not configured (using local L1+L3+SQLite)", ""))
 
     # 4. Token-gated providers
-    for env_name, prov in (("GENIUS_TOKEN", "genius"), ("MUSIXMATCH_TOKEN", "musixmatch"), ("APPLE_MUSIC_DEVELOPER_TOKEN", "apple_music")):
+    for env_name, prov in (("GENIUS_TOKEN", "genius"), ("APPLE_MUSIC_DEVELOPER_TOKEN", "apple_music")):
         has_tok = bool(os.getenv(env_name, "").strip())
         checks.append(_check(
             f"token:{prov}",
