@@ -7,7 +7,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from src.cache import cache_stats, get_redis_client
 from src.core import providers
@@ -147,7 +147,7 @@ def _compute_health_status(details: dict) -> tuple[str, int]:
     return "healthy", active
 
 
-@router.api_route("/health", methods=["GET", "HEAD"], tags=["Meta"], summary="System health and provider capabilities", dependencies=[Depends(rate_limit)])
+@router.get("/health", tags=["Meta"], summary="System health and provider capabilities", dependencies=[Depends(rate_limit)])
 async def health():
     """Public health & capabilities check (healthy | unhealthy | critical).
 
@@ -170,6 +170,12 @@ async def health():
         "byok": True,
         "compression": os.getenv("LYRICA_COMPRESS", "false").lower() in ("1", "true", "yes"),
     }
+
+
+@router.head("/health", include_in_schema=False, dependencies=[Depends(rate_limit)])
+async def health_head():
+    await health()
+    return Response(status_code=200)
 
 
 @router.get("/cache", tags=["Meta"], summary="Public cached request count", dependencies=[Depends(rate_limit)])

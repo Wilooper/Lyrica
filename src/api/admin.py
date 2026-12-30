@@ -211,10 +211,17 @@ async def proxy_set(request: Request):
     proxy_url = _sanitize_text(body.get("proxy") or "", 2048)
     if not proxy_url:
         return JSONResponse({"status": "error", "error": {"message": "`proxy` field is required"}}, status_code=400)
+    from src.proxy_manager import _validate_proxy
+
+    if not _validate_proxy(proxy_url):
+        return JSONResponse(
+            {"status": "error", "error": {"message": "Invalid proxy URL (scheme must be http, https, or socks5)"}},
+            status_code=400,
+        )
     added = get_proxy_manager().add(proxy_url)
     return {
         "status": "success" if added else "skipped",
-        "message": "Proxy added" if added else "Proxy already in pool or invalid",
+        "message": "Proxy added" if added else "Proxy already in pool",
         "pool_size": get_proxy_manager().size(),
     }
 

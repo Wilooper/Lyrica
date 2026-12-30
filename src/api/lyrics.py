@@ -377,10 +377,11 @@ async def v2_lyrics(
     raw_sequence = _sanitize_text(sequence or "", 120)
     sequence_value = _clean_sequence(raw_sequence)
     if do_pass and raw_sequence.strip():
+        from src.core import providers
         from src.fetch_controller import _SOURCE_BY_ID
         from src.sources import ALL_FETCHERS
 
-        matched = False
+        matched_names: list[str] = []
         for part in raw_sequence.split(","):
             tok = part.strip()
             if not tok:
@@ -390,10 +391,11 @@ async def v2_lyrics(
             except (ValueError, KeyError):
                 name = tok.lower()
             if name in ALL_FETCHERS:
-                matched = True
-                break
-        if not matched:
+                matched_names.append(name)
+        if not matched_names:
             return JSONResponse({"err": "bad_sequence"}, status_code=400)
+        if all(providers.get_state(name).state == "disabled" for name in matched_names):
+            return JSONResponse({"err": "provider_disabled"}, status_code=503)
 
     want_ts = tier_name != "plain"
     word_level = tier_name in ("word", "syllable")
