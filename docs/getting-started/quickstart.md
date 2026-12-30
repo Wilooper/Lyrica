@@ -1,70 +1,71 @@
 # Quickstart
 
-Start Lyrica and make your first requests in under two minutes.
+Start Lyrica and make your first requests in under two minutes. New to APIs? Read the progressive [Learning Path](learning-path.md).
 
 ## 1. Start the Server
+
+On **Linux / macOS**:
 
 ```bash
 python run.py
 ```
 
-By default, Lyrica listens on **`http://localhost:7860`** (override with `PORT`).
+On **Windows** (recommended single-worker dev server):
 
-You can also invoke Uvicorn directly:
-
-```bash
-uvicorn src.asgi:app --host 0.0.0.0 --port 7860
+```powershell
+python -m uvicorn src.asgi:app --host 127.0.0.1 --port 7860
 ```
 
-> **Note:** On first boot with `ADMIN_KEY` unset, Lyrica generates one atomically into `$LYRICA_DATA_DIR/admin_key` (mode `0o600`) without printing the secret value to stdout.
+By default, Lyrica listens on **`http://127.0.0.1:7860`** (override with `PORT`).
 
-## 2. Check Health
+> **Note:** If `ADMIN_KEY` is unset, Lyrica generates one atomically into `$LYRICA_DATA_DIR/admin_key` (mode `0o600`) without printing it to stdout.
+
+## 2. Check Health & Public Cache Count
 
 ```bash
-curl http://localhost:7860/health
-curl http://localhost:7860/v2/health
+curl http://127.0.0.1:7860/health
+curl -I http://127.0.0.1:7860/health
+curl http://127.0.0.1:7860/cache
 ```
 
-## 3. Fetch Lyrics (`GET /v2/lyrics`)
+## 3. Fetch Lyrics (`GET /lyrics`)
 
 Line-synced lyrics (default `tier=line`):
 
 ```bash
-curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow"
+curl "http://127.0.0.1:7860/lyrics?artist=Coldplay&song=Yellow"
 ```
 
-Request word-synced lyrics, disallowing lower-tier fallback:
+Request syllable-synced lyrics without lower-tier fallback:
 
 ```bash
-curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=word&allow_lower=false"
+curl "http://127.0.0.1:7860/lyrics?artist=Travis+Scott&song=SICKO+MODE&tier=syllable&allow_lower=false"
 ```
 
-Request plain lyrics with a minimal field subset:
+Request a smaller payload (`lite` or `fields`):
 
 ```bash
-curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&tier=plain&fields=lyrics,source,tier"
+curl "http://127.0.0.1:7860/lyrics?artist=Coldplay&song=Yellow&lite=true"
+curl "http://127.0.0.1:7860/lyrics?artist=Coldplay&song=Yellow&tier=plain&fields=title,artist,text"
 ```
 
-Prefer specific providers and enable hedged fast mode:
+Prefer specific providers, or pin strictly with `pass=true`:
 
 ```bash
-curl "http://localhost:7860/v2/lyrics?artist=Coldplay&song=Yellow&sequence=lrclib,lrcmux&fast=true"
+curl "http://127.0.0.1:7860/lyrics?artist=Coldplay&song=Yellow&sequence=lrclib,lrcmux&fast=true"
+curl "http://127.0.0.1:7860/lyrics?artist=Coldplay&song=Yellow&sequence=better_lyrics&pass=true"
 ```
 
-## 4. Explore Capabilities & Interactive Docs
+## 4. Explore Interactive Docs
 
-```bash
-curl http://localhost:7860/v2/capabilities
-```
-
-Open **`http://localhost:7860/docs`** (Swagger UI) or **`http://localhost:7860/redoc`** in your browser (disable with `LYRICA_DOCS=false`).
+Open **`http://127.0.0.1:7860/docs`** (Swagger UI) or **`http://127.0.0.1:7860/redoc`**. In `LYRICA_ENV=production`, these routes require `Authorization: Bearer <ADMIN_KEY>`.
 
 ## 5. Run Translation / Romanization (Optional)
 
 Set `GROQ_API_KEY` in `.env` (comma-separated keys supported for rotation), then:
 
 ```bash
-curl "http://localhost:7860/v2/lyrics?artist=YOASOBI&song=Idol&translate=true&romanize=true&lang=en"
+curl "http://127.0.0.1:7860/lyrics?artist=YOASOBI&song=Idol&translate=true&romanize=true&lang=en"
 ```
 
 ## 6. Run the Built-in Benchmark
@@ -73,10 +74,9 @@ curl "http://localhost:7860/v2/lyrics?artist=YOASOBI&song=Idol&translate=true&ro
 python -m src.cli bench
 ```
 
-This runs a bounded local synthetic benchmark and recommends a `LYRICA_PROFILE` (`low`, `balanced`, or `high`).
-
 ## Next Steps
 
+- [Learning Path](learning-path.md) — Beginner → Student → Advanced → Pro tracks
 - [Self-Hosting Guide](selfhost.md) — CLI wizard, backups, cache migration, and diagnostics
-- [Environment Variables](../configuration/environment.md) — all runtime settings
-- [API Reference](../api/lyrics.md) — complete `/v2/lyrics` parameter specification
+- [Environment Variables](../configuration/environment.md) — `.env`, Upstash `rediss://`, and Groq settings
+- [Lyrics API Reference](../api/lyrics.md) — complete `/lyrics` specification

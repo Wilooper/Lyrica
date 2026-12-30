@@ -1,6 +1,6 @@
 # API Overview
 
-Lyrica (`2.0.0b1`) exposes a native **FastAPI** HTTP/JSON REST API. All endpoints are served from a single ASGI app (`src/asgi.py`).
+Lyrica (`2.0.0b1`) exposes a native **FastAPI** HTTP/JSON REST API with a clean **one-endpoint-per-job** design served from `src/asgi.py`.
 
 ## Base URL
 
@@ -8,7 +8,7 @@ Lyrica (`2.0.0b1`) exposes a native **FastAPI** HTTP/JSON REST API. All endpoint
 http://localhost:7860
 ```
 
-Interactive documentation is available when `LYRICA_DOCS` is enabled (default `true`):
+Interactive documentation is available when `LYRICA_DOCS=true` (default). When `LYRICA_ENV=production`, `/docs`, `/redoc`, and `/openapi.json` require `Authorization: Bearer <ADMIN_KEY>`.
 
 | Path | Description |
 |------|-------------|
@@ -17,39 +17,40 @@ Interactive documentation is available when `LYRICA_DOCS` is enabled (default `t
 | `/openapi.json` | Machine-readable OpenAPI schema |
 
 > [!NOTE]
-> Hidden aliases (such as `/lyrics`, `/lyrics/`, `/metadata/`, `/admin/cache/*`, `/admin/status`, `/metrics`, `/app`, `/static/*`, and `/api/jiosaavn/*`) remain active at runtime but are omitted from `/openapi.json` (`include_in_schema=False`) to keep the interactive docs focused.
+> Compatibility aliases (`GET /lyrics/`, `GET /v2/lyrics`, `HEAD /health`) stay active at runtime with `include_in_schema=False` so `/openapi.json` stays clean and operation IDs remain unique.
 
 ## Authentication
 
-Public endpoints (lyrics, metadata, trending, analytics, health, capabilities, public cache stats) require **no authentication**.
+Public endpoints (`GET /lyrics`, `GET /metadata`, `GET /trending/`, `GET /analytics/*`, `GET`/`HEAD /health`, `GET /cache`) require **no authentication**.
 
-Admin endpoints require the server's `ADMIN_KEY` passed via HTTP header (never in query strings — `?key=` is always rejected):
+Admin endpoints use a **single authentication method** — the server's `ADMIN_KEY` passed via Bearer header:
 
 ```http
 Authorization: Bearer <ADMIN_KEY>
 ```
 
-The legacy header is also accepted:
+- Query-string auth (`?key=...`) and legacy `X-ADMIN-KEY` headers are **rejected** with `403`.
+- Missing `Authorization` headers return `403` **without** incrementing the brute-force lockout counter.
+- Repeated **invalid** tokens trigger per-client lockout (`429 Too Many Requests` with `Retry-After`).
 
-```http
-X-ADMIN-KEY: <ADMIN_KEY>
-```
-
-Failed admin authentication triggers per-client brute-force lockout (default: `5` failures within `300s` locks out the client for `300s` with `429 Too Many Requests` and `Retry-After`). See [Administration](administration.md) for details.
+See [Administration](administration.md) for all protected routes.
 
 ## Rate Limiting
 
-Most routes share an in-process per-worker sliding-window rate limiter (`src/api/deps.py`):
+Routes use a fast in-process per-worker sliding-window limiter (`src/api/deps.py`):
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
 | `LYRICA_RATELIMIT_ENABLED` | `true` | Enable/disable rate limiting |
-| `LYRICA_RATELIMIT_LIMIT` | `15` | Requests allowed per window |
+| `LYRICA_RATELIMIT_LIMIT` | `15` (`60` in `production`) | Requests allowed per window on public routes |
 | `LYRICA_RATELIMIT_WINDOW` | `60` | Window size in seconds |
 | `LYRICA_RATELIMIT_MAX_BUCKETS` | `10000` | Maximum tracked client buckets |
+| `LYRICA_RATELIMIT_REDIS` | `false` | Opt-in distributed Redis rate limiting (use only with low-latency Redis) |
 | `TRUSTED_PROXIES` | *(empty)* | Comma-separated CIDRs allowed to supply `X-Forwarded-For` |
 
-When the peer IP is in `TRUSTED_PROXIES`, Lyrica walks `X-Forwarded-For` **right-to-left** and uses the rightmost untrusted valid IP (preventing leftmost-IP spoofing). IPv6 addresses are normalized to `/64`.
+Admin paths (`/admin`, `/reload`, `/proxy/`) automatically use `max(limit, 120)` requests per window so operators are not throttled during incidents.
+
+When `TRUSTED_PROXIES` contains the peer IP, Lyrica walks `X-Forwarded-For` **right-to-left** and uses the rightmost untrusted valid IP. IPv6 addresses are normalized to `/64`.
 
 Rate-limit headers returned on responses:
 
@@ -59,27 +60,17 @@ X-RateLimit-Remaining: 14
 X-RateLimit-Reset: 1735000000
 ```
 
-When exceeded, the API returns `429 Too Many Requests` with `Retry-After` and:
-
-```json
-{
-  "detail": {
-    "message": "Rate limit exceeded. Please wait 42 seconds before retrying."
-  }
-}
-```
-
 ## Response Headers
 
 ### Request Tracing & Caching
 
 | Header | Endpoints | Description |
 |--------|-----------|-------------|
-| `X-Request-ID` | All | Request correlation ID (sanitized if supplied by client, otherwise generated UUID4 hex) |
-| `X-Cache` | `/v2/lyrics` | `HIT`, `MISS`, or `STALE` (served while refreshing in background via SWR) |
-| `X-Cache-Tier` | `/v2/lyrics` | Sync tier stored/served (`plain`, `line`, `word`, `syllable`) |
-| `ETag` | `/v2/lyrics` | SHA-256 strong ETag (first 32 hex chars, quoted) supporting `If-None-Match` → `304 Not Modified` |
-| `Cache-Control` | `/v2/lyrics` | `public, max-age=3600` |
+| `X-Request-ID` | All | Request correlation ID (sanitized if supplied, otherwise generated UUID4 hex) |
+| `X-Cache` | `/lyrics` | `HIT`, `MISS`, or `STALE` (served while refreshing in background via SWR) |
+| `X-Cache-Tier` | `/lyrics` | Sync tier stored/served (`plain`, `line`, `word`, `syllable`) |
+| `ETag` | `/lyrics` | Strong quoted ETag supporting `If-None-Match` → `304 Not Modified` |
+| `Cache-Control` | `/lyrics` | `public, max-age=3600` |
 | `Retry-After` | `429`, `503` | Seconds to wait before retrying |
 
 ### Security Headers
@@ -91,17 +82,17 @@ Set on all responses by middleware in `src/asgi.py`:
 | `X-Content-Type-Options` | `nosniff` |
 | `X-Frame-Options` | `DENY` |
 | `Referrer-Policy` | `no-referrer` |
-| `Content-Security-Policy` | `default-src 'self'; frame-ancestors 'none'` (relaxed strictly for `/admin/status`, `/app`, `/docs`, `/redoc`) |
+| `Content-Security-Policy` | `default-src 'self'; frame-ancestors 'none'` (relaxed strictly for `/docs`, `/redoc`, and UI routes) |
 
 ## Error Envelopes
 
-`/v2/lyrics` uses compact error codes:
+`/lyrics` uses compact error codes:
 
 ```json
 { "err": "not_found" }
 ```
 
-Common `err` values include `missing_artist_or_song`, `bad_tier`, `bad_fields`, `bad_language`, `bad_duration`, `not_found`, `no_match`, `tier_unavailable`, `ai_unavailable`, `ai_failed`, `upstream_unavailable`, `busy`, `timeout`, and `internal`.
+Common `err` values: `missing_artist_or_song`, `invalid_input` (HTML/script tags or `../` / `..\` path traversal), `bad_tier`, `bad_fields`, `bad_language`, `bad_duration`, `bad_sequence`, `not_found`, `no_match`, `tier_unavailable`, `provider_disabled`, `ai_unavailable`, `ai_failed`, `upstream_unavailable`, `busy`, `timeout`, and `internal`.
 
 Other endpoints (`/metadata`, `/trending/`, `/analytics/*`, admin routes) return structured envelopes:
 
@@ -110,22 +101,19 @@ Other endpoints (`/metadata`, `/trending/`, `/analytics/*`, admin routes) return
   "status": "error",
   "error": {
     "message": "Invalid country code: ZZ",
-    "timestamp": "2026-12-24T17:45:00+00:00"
+    "timestamp": "2026-12-30T17:45:00+00:00"
   }
 }
 ```
 
-## Removed & Deprecated Endpoints
+## Consolidated & Removed Legacy Endpoints
 
-| Endpoint | Status | Notes |
-|----------|--------|-------|
-| `/suggestion` | **Removed** | Returns `404 Not Found` |
-| `GET /api/jiosaavn/search` | **`410 Gone`** | Stub kept for one release (`"JioSaavn endpoints were removed because Lyrica is a lyrics-only API"`) |
-| `GET /api/jiosaavn/play` | **`410 Gone`** | Same stub as above |
-
-## Endpoint Index
-
-- **[Lyrics API](lyrics.md)** — `GET /v2/lyrics` (aliases: `/lyrics`, `/lyrics/`)
-- **[V2 Lean Schema & Meta](v2.md)** — Lean payload format, `derive_view()`, `GET /v2/capabilities`, `GET /v2/health`
-- **[Metadata, Trending & System](metadata-trending.md)** — `GET /metadata`, `GET /trending/`, `GET /analytics/*`, `GET /health`, `GET /health/ready`, `GET /metrics`, `GET /app`, `GET /static/*`
-- **[Administration](administration.md)** — `/admin/*`, `/cache/*`, `/v2/proxy/*`, `/config/*`
+| Removed Endpoint | Replacement |
+|------------------|-------------|
+| `/health/ready`, `/v2/health`, `/capabilities`, `/v2/capabilities` | `GET /health` (and `HEAD /health`) |
+| `/cache/stats`, `/admin/cache/stats` | `GET /cache` (public total) or `GET /admin/cache` (admin details) |
+| `/cache/clear`, `/admin/cache/clear` | `DELETE /admin/cache` |
+| `/admin/status.json`, `/config/status` | `GET /admin` |
+| `/config/reload` | `POST /reload` |
+| `/v2/proxy/*` | `/proxy/list`, `/proxy/set`, `/proxy/remove`, `/proxy/clear` |
+| `word` / `syllabus` query flags on `/lyrics` | Use `tier=word` / `tier=syllable` |

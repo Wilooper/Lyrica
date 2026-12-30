@@ -1,52 +1,78 @@
 # Administration API
 
-All admin endpoints authenticate with the server's `ADMIN_KEY` using either header:
+All admin endpoints authenticate with a **single method** — the server's `ADMIN_KEY` passed as a Bearer token:
 
 ```http
 Authorization: Bearer <ADMIN_KEY>
 ```
 
-```http
-X-ADMIN-KEY: <ADMIN_KEY>
-```
-
-Query-string authentication (`?key=...`) is **never** accepted and returns `403`.
+- Legacy `X-ADMIN-KEY` headers and query-string `?key=...` tokens are **rejected** with `403`.
+- Missing `Authorization` headers return `403` **without** incrementing brute-force lockout counters.
+- Admin paths (`/admin`, `/reload`, `/proxy/`) allow `max(limit, 120)` requests per window so operators are not throttled by the lower dev rate limit.
 
 ## Brute-Force Lockout
 
-Failed authentication attempts are tracked per client IP (`_client_key(request)`):
+Repeated **invalid** Bearer tokens are tracked per client IP:
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
-| `LYRICA_ADMIN_MAX_FAILURES` | `5` | Failures allowed inside the window |
+| `LYRICA_ADMIN_MAX_FAILURES` | `5` | Invalid tokens allowed inside the window |
 | `LYRICA_ADMIN_FAILURE_WINDOW` | `300` | Tracking window in seconds |
 | `LYRICA_ADMIN_LOCKOUT_SECONDS` | `300` | Lockout duration in seconds |
 
-Once locked out, the client receives `429 Too Many Requests` with `Retry-After` even if a valid key is supplied until the lockout expires.
+Once locked out, the client receives `429 Too Many Requests` with `Retry-After`.
 
 ---
 
-## Status, Diagnostics & Routing Index
+## Consolidated Admin Overview
 
-### `GET /admin/status`
+### `GET /admin`
 
-Serves the built-in HTML admin dashboard shell (hidden from OpenAPI, `200 OK` without auth). Its inline JavaScript/CSS is permitted by a route-specific CSP and prompts for `ADMIN_KEY` to fetch data from `/admin/status.json`.
+Returns a single structured snapshot containing:
+- `version`, `uptime_s`, `profile`
+- `redis` (`status`, `connected`, `keys`, `lyrics_keys`)
+- `cache` (L1, L2 Redis, L3 disk, negative cache stats)
+- `singleflight`, `negative_cache`, `index`
+- `providers` (`details` + live `health`)
+- `proxies` (full pool details including credentials for authenticated operators)
+- `config` (active `.lyrica.config`)
+- `recent_logs`
 
-### `GET /admin/status.json`
+---
 
-- **Auth**: Admin required (`403`)
-- Returns version, uptime, Redis connectivity, active profile (`name`, `reason`, `workers`, `l1_max_mb`, `lookup_concurrency`), cache stats, routing index stats, provider health snapshot, and recent log entries.
+## Diagnostics & Routing Index
 
 ### `GET /admin/doctor`
 
-- **Auth**: Admin required (`403`)
-- **Query**: `network` (`boolean`, default `false`) — when `true`, also probes live provider canaries.
-- Runs self-diagnostic checks and returns `{ "ok": bool, "checks": [...] }`.
+- **Query**: `network` (`boolean`, default `false`) — probes live provider canaries when `true`.
+- Platform-aware checks (marks `package:uvloop` as `OK` / `N/A (not supported on Windows)` on `win32`).
+- Checks disk writability, Redis connectivity & eviction policy, token-gated providers (`GENIUS_TOKEN`, `APPLE_MUSIC_DEVELOPER_TOKEN`), and proxy URL sanity.
 
 ### `GET /admin/index/stats`
 
-- **Auth**: Admin required (`403`)
-- Returns SQLite/Redis provider routing index statistics (row counts, per-tier weighted latency averages, cache hits).
+Returns SQLite/Redis routing index statistics (row counts, positive/negative counts per provider).
+
+---
+
+## Cache Management
+
+*(For public cache totals without internal breakdown, use unauthenticated `GET /cache`, which returns only `{"total_cached_requests": <int>}` and excludes internal `lyrica:prov:*`, `lyrica:lb:*`, and `lyrica:neg:*` Redis keys.)*
+
+### `GET /admin/cache`
+
+Returns full multi-tier cache stats (`backend`, `l1_entries`, `l1_bytes`, `l1_evictions`, `redis_l2: {connected, keys, lyrics_keys}`, `disk_l3_files`, `cache_dir`, `ttl_seconds`, `version`, `negative`).
+
+### `DELETE /admin/cache`
+
+Clears L1 memory, L2 Redis lyrics/translation/negative keys, L3 disk cache, and routing index while preserving provider health/LB state in Redis.
+
+---
+
+## Configuration Reload
+
+### `POST /reload`
+
+Hot-reloads `.lyrica.config` from disk (`.lyrica.config` is also loaded automatically at server startup) and returns the active config summary.
 
 ---
 
@@ -54,100 +80,31 @@ Serves the built-in HTML admin dashboard shell (hidden from OpenAPI, `200 OK` wi
 
 ### `GET /admin/providers`
 
-- **Auth**: Admin required (`403`)
-- Returns combined `provider_details()` (ID, tiers, capability code, priority, status, enabled) and live `providers.snapshot()` health/load-balancer state.
+Returns `{ "status": "success", "providers": {...}, "health": {...}, "timestamp": "..." }`.
 
 ### `POST /admin/providers/{name}/{action}`
 
-- **Auth**: Admin required (`403`)
-- **Path params**:
-  - `name`: canonical provider name from `_SOURCE_BY_ID` (unknown → `404`)
-  - `action`: `hold` | `release` | `enable` | `disable` (invalid → `400`)
-- **Query param**: `seconds` (optional integer, used when `action=hold`)
+- `name`: canonical provider name (unknown → `404`)
+- `action`: `hold` | `release` | `enable` | `disable` (invalid → `400`)
+- `seconds`: optional integer query parameter for `hold`
 
 ```bash
-curl -X POST "http://localhost:7860/admin/providers/lrclib/hold?seconds=120" \
+curl -X POST "http://localhost:7860/admin/providers/kugou/hold?seconds=120" \
   -H "Authorization: Bearer $ADMIN_KEY"
 ```
 
-```json
-{
-  "status": "success",
-  "provider": "lrclib",
-  "action": "hold",
-  "health": { "state": "held", "hold_until": "..." },
-  "timestamp": "2026-12-24T17:45:00+00:00"
-}
-```
-
----
-
-## Cache Management
-
-### `GET /cache/stats`
-
-- **Auth**: **Public** (rate-limited; `cache_dir` path omitted and Redis errors redacted to `"unavailable"`)
-- Returns multi-tier cache statistics (L1 memory, L2 Redis, L3 disk counts).
-
-### `POST /cache/clear`
-
-- **Auth**: Admin required (`403`)
-- Clears L1/L2/L3 lyrics cache, translation cache, metadata cache, and negative cache entries while preserving provider health/LB keys.
-
-### Legacy Hidden Aliases
-
-| Route | Auth | Notes |
-|-------|------|-------|
-| `GET /admin/cache/stats` | Admin required (`403`) | Hidden alias returning raw `cache_stats()` |
-| `POST /admin/cache/clear` | Admin required (`403`) | Hidden alias returning `{"status": "cache cleared", "details": ...}` |
+Disabling a provider immediately updates `GET /health` `active_providers`, and pinning only disabled provider(s) with `pass=true` returns `503 {"err": "provider_disabled"}`.
 
 ---
 
 ## Proxy Pool
 
 > [!IMPORTANT]
-> Proxy URLs (which may contain credentials) are accepted **only in the JSON request body**. The legacy `?proxy=` query-string fallback was removed to prevent credential exposure in access logs.
+> Proxy URLs are accepted **only in the JSON request body** (`{"proxy": "http://user:pass@host:port"}`), never in query strings.
 
-Request body limit for admin JSON endpoints is `16 KiB`.
-
-### `GET /v2/proxy/list`
-
-- **Auth**: Admin required (`403`)
-- Returns `{ "status": "success", "pool_size": N, "proxies": [...] }` with credentials masked.
-
-### `POST /v2/proxy/set`
-
-- **Auth**: Admin required (`403`)
-- **Body**: `{"proxy": "http://user:pass@proxy.example:8080"}` (missing/blank → `400`)
-
-```bash
-curl -X POST "http://localhost:7860/v2/proxy/set" \
-  -H "Authorization: Bearer $ADMIN_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"proxy": "socks5h://proxy.example:1080"}'
-```
-
-### `DELETE /v2/proxy/remove` (hidden alias: `POST /v2/proxy/remove`)
-
-- **Auth**: Admin required (`403`)
-- **Body**: `{"proxy": "socks5h://proxy.example:1080"}` (missing/blank → `400`)
-- Returns `status: "success"` if removed, or `"not_found"`.
-
-### `POST /v2/proxy/clear`
-
-- **Auth**: Admin required (`403`)
-- Removes every proxy from the pool and returns `pool_size: 0`.
-
----
-
-## User Configuration
-
-### `GET /config/status`
-
-- **Auth**: Admin required (`403`)
-- Returns active `.lyrica.config` values (`cfg.to_dict()`).
-
-### `POST /config/reload`
-
-- **Auth**: Admin required (`403`)
-- Hot-reloads `.lyrica.config` from disk and returns the updated values.
+| Endpoint | Behavior |
+|----------|----------|
+| `GET /proxy/list` | Returns pool size and **masked** proxy entries (`http://****:****@host:port`) |
+| `POST /proxy/set` | Validates scheme (`http`, `https`, `socks5`). Invalid URL → **`400`**; duplicate → `200 skipped`; new → `200 success` |
+| `DELETE /proxy/remove` | Removes matching proxy URL from pool |
+| `POST /proxy/clear` | Empties the proxy pool |
