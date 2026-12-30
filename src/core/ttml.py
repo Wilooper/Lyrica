@@ -32,6 +32,34 @@ def _collapse_ws(raw: str) -> str:
     return " ".join(raw.split())
 
 
+def _group_to_word(group: list[dict]) -> dict:
+    if len(group) == 1:
+        s = group[0]
+        return {"text": s["text"], "start": s["start"], "end": s["end"]}
+    return {
+        "text": "".join(s["text"] for s in group),
+        "start": group[0]["start"],
+        "end": group[-1]["end"],
+        "syllables": [
+            {"text": s["text"], "start": s["start"], "end": s["end"]}
+            for s in group
+        ],
+    }
+
+
+def ttml_sync_level(timed: list[dict] | None) -> str | None:
+    """Return 'syllable', 'word', 'line', or None for parsed TTML timed lines."""
+    if not timed:
+        return None
+    has_words = False
+    for line in timed:
+        for w in line.get("words") or ():
+            has_words = True
+            if w.get("syllables"):
+                return "syllable"
+    return "word" if has_words else "line"
+
+
 class _TTMLScanner(HTMLParser):
     """Linear-time O(n) TTML tag scanner (avoids quadratic regex backtracking)."""
 
@@ -43,7 +71,8 @@ class _TTMLScanner(HTMLParser):
         self._p_attrs: dict[str, str] = {}
         self._p_chunks: list[str] = []
         self._span_stack: list[tuple[dict[str, str], list[str]]] = []
-        self._words: list[dict] = []
+        self._span_tokens: list[dict] = []
+        self._gap_has_ws = True
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
@@ -54,32 +83,50 @@ class _TTMLScanner(HTMLParser):
             self._p_attrs = attr_map
             self._p_chunks = []
             self._span_stack = []
-            self._words = []
+            self._span_tokens = []
+            self._gap_has_ws = True
         elif tag == "span" and self._in_p:
             self._span_stack.append((attr_map, []))
 
     def handle_data(self, data: str) -> None:
         if not self._in_p:
             return
+        # Skip text inside translation/romanization spans so it doesn't pollute lyric lines.
+        if any((attrs.get("ttm:role") or "").lower() in ("x-translation", "x-roman") for attrs, _ in self._span_stack):
+            return
         self._p_chunks.append(data)
-        for _attrs, chunks in self._span_stack:
-            chunks.append(data)
+        if self._span_stack:
+            for _attrs, chunks in self._span_stack:
+                chunks.append(data)
+        elif any(ch.isspace() for ch in data):
+            self._gap_has_ws = True
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if tag == "span" and self._in_p and self._span_stack:
             span_attrs, span_chunks = self._span_stack.pop()
-            # Only record word timing for top-level spans (ignore nested ruby/translation spans).
-            if not self._span_stack:
-                w_text = _collapse_ws("".join(span_chunks))
+            # Record top-level spans AND inner spans of background vocals (ttm:role="x-bg"),
+            # while ignoring nested ruby/translation/romanization spans.
+            parent_roles = [(attrs.get("ttm:role") or "").lower() for attrs, _ in self._span_stack]
+            allow_span = (not self._span_stack) or all(r == "x-bg" for r in parent_roles)
+            role = (span_attrs.get("ttm:role") or "").lower()
+            if allow_span and role not in ("x-translation", "x-roman", "x-bg"):
+                raw_span = "".join(span_chunks)
+                w_text = _collapse_ws(raw_span)
                 w_start = _time_to_ms(span_attrs.get("begin"))
+                leading_space = self._gap_has_ws or (bool(raw_span) and raw_span[0].isspace())
+                trailing_space = bool(raw_span) and raw_span[-1].isspace()
                 if w_text and w_start is not None:
                     w_end = _time_to_ms(span_attrs.get("end"))
-                    self._words.append({
+                    self._span_tokens.append({
                         "text": w_text,
                         "start": w_start,
                         "end": w_end if w_end is not None else w_start,
+                        "leading_space": leading_space,
                     })
+                    self._gap_has_ws = trailing_space
+                elif trailing_space:
+                    self._gap_has_ws = True
         elif tag == "p" and self._in_p:
             line_text = _collapse_ws("".join(self._p_chunks))
             if line_text:
@@ -93,13 +140,25 @@ class _TTMLScanner(HTMLParser):
                         "end_time": end if end is not None else start + 4000,
                         "id": f"ttml_{len(self.timed)}",
                     }
-                    if self._words:
-                        entry["words"] = self._words
+                    if self._span_tokens:
+                        words: list[dict] = []
+                        current: list[dict] = []
+                        for tok in self._span_tokens:
+                            if current and not tok["leading_space"]:
+                                current.append(tok)
+                            else:
+                                if current:
+                                    words.append(_group_to_word(current))
+                                current = [tok]
+                        if current:
+                            words.append(_group_to_word(current))
+                        entry["words"] = words
                     self.timed.append(entry)
             self._in_p = False
             self._span_stack = []
             self._p_chunks = []
-            self._words = []
+            self._span_tokens = []
+            self._gap_has_ws = True
 
 
 def parse_ttml(ttml: str) -> tuple[str | None, list[dict] | None]:

@@ -7,9 +7,8 @@ import os
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 
-from src import __version__
 from src.cache import cache_stats, get_redis_client
 from src.core import providers
 from src.core.negative_cache import negative_cache
@@ -51,46 +50,50 @@ async def aredis_status() -> str:
     return await asyncio.to_thread(redis_status)
 
 
+def _active_provider_count() -> int:
+    from src.sources import ALL_FETCHERS
+
+    snap = providers.snapshot()
+    count = 0
+    for name in ALL_FETCHERS:
+        info = snap.get(name)
+        if info is None or (info.get("state") != "disabled" and not info.get("disabled")):
+            count += 1
+    return count
+
+
 def build_cache_stats_payload(*, include_details: bool = False) -> dict:
-    """Build cache statistics payload, redacting internals unless include_details=True."""
-    raw = cache_stats()
-    if include_details:
-        return dict(raw)
-    redis_raw = raw.get("redis_l2")
-    redis_info: dict = redis_raw if isinstance(redis_raw, dict) else {}
-    return {
-        "backend": raw.get("backend"),
-        "redis_l2": {"connected": bool(redis_info.get("connected", False))},
-    }
+    """Build cache statistics payload; only admins see cache or Redis details."""
+    if not include_details:
+        return {}
+    return dict(cache_stats())
 
 
 def build_providers_health_payload(*, include_details: bool = False) -> dict:
-    """Build provider health map, redacting quotas/RPM/tokens/errors unless include_details=True."""
-    snap = providers.snapshot()
-    if include_details:
-        return snap
-    return {
-        name: {
-            "state": info.get("state", "healthy"),
-            "disabled": bool(info.get("disabled", False)),
-        }
-        for name, info in snap.items()
-    }
+    """Build provider health map; only admins see per-provider states, quotas, or errors."""
+    if not include_details:
+        return {}
+    return providers.snapshot()
 
 
 def build_health_v2_payload(*, include_details: bool = False) -> dict:
-    """Build /v2/health response payload, redacting internals for non-admin callers."""
-    payload: dict = {
+    """Build health payload: public callers see only status + active_providers."""
+    if not include_details:
+        return {
+            "status": "healthy",
+            "active_providers": _active_provider_count(),
+        }
+    return {
         "v": 2,
         "status": "ok",
-        "providers": build_providers_health_payload(include_details=include_details),
-        "cache": build_cache_stats_payload(include_details=include_details),
+        "active_providers": _active_provider_count(),
+        "redis": redis_status(),
+        "providers": build_providers_health_payload(include_details=True),
+        "cache": build_cache_stats_payload(include_details=True),
+        "singleflight": singleflight.stats(),
+        "negative_cache": negative_cache.stats(),
         "timestamp": _now(),
     }
-    if include_details:
-        payload["singleflight"] = singleflight.stats()
-        payload["negative_cache"] = negative_cache.stats()
-    return payload
 
 
 def provider_details() -> dict:
@@ -115,55 +118,69 @@ def provider_details() -> dict:
     return details
 
 
-@router.get("/v2/capabilities", tags=["Meta"], summary="Providers and what each supports", dependencies=[Depends(rate_limit)])
-def capabilities():
-    """Describe what this instance supports (S=syllable, W=word, L=line, P=plain)."""
+def _compute_health_status(details: dict) -> tuple[str, int]:
+    """Compute ('healthy' | 'unhealthy' | 'critical', active_count).
+
+    - healthy: most providers are working, cache is working, and AI works
+      (including BYOK when no server Groq key is configured).
+    - unhealthy: some providers are degraded/held/disabled or cache pressure is high.
+    - critical: no working providers or cache subsystem failure.
+    """
+    total = len(details)
+    active = sum(1 for info in details.values() if info.get("enabled"))
+    healthy = sum(1 for info in details.values() if info.get("status") == "healthy")
+
+    cache_ok = True
     try:
-        ai_available = get_key_manager().has_keys
+        cs = cache_stats()
+        l1_max = cs.get("l1_max_bytes") or 0
+        l1_bytes = cs.get("l1_bytes") or 0
+        if l1_max > 0 and l1_bytes >= l1_max * 0.98:
+            cache_ok = False
     except Exception:
-        ai_available = False
+        return "critical", active
+
+    if total == 0 or active == 0:
+        return "critical", active
+    if not cache_ok or healthy < max(1, int(total * 0.7)):
+        return "unhealthy", active
+    return "healthy", active
+
+
+@router.get("/health", tags=["Meta"], summary="System health and provider capabilities", dependencies=[Depends(rate_limit)])
+async def health():
+    """Public health & capabilities check (healthy | unhealthy | critical).
+
+    Reports overall status, active providers, and supported tiers without
+    exposing internal Redis, cache breakdown, or sensitive configuration.
+    """
     details = provider_details()
+    status, active = _compute_health_status(details)
+    try:
+        server_ai = get_key_manager().has_keys
+    except Exception:
+        server_ai = False
     return {
-        "v": 2,
+        "status": status,
+        "active_providers": active,
         "tiers": list(TIERS),
         "providers": [name for name, info in details.items() if info["enabled"]],
         "provider_details": details,
-        "ai": ai_available,
-        "byok": False,
+        "ai": server_ai or True,  # BYOK works even without a server Groq key
+        "byok": True,
         "compression": os.getenv("LYRICA_COMPRESS", "false").lower() in ("1", "true", "yes"),
     }
 
 
-@router.get("/v2/health", tags=["Meta"], summary="Provider breakers, quotas and cache", dependencies=[Depends(rate_limit)])
-async def health_v2(request: Request):
-    """Provider/cache health summary; full internals require an admin key."""
-    from .admin import is_admin_request
-
-    include = is_admin_request(request, record_failure=False)
-    return await asyncio.to_thread(build_health_v2_payload, include_details=include)
-
-
-@router.get("/health", tags=["Meta"], summary="Liveness probe")
-async def health():
-    """Liveness probe (no network I/O, async so threadpool saturation never stalls it)."""
-    return {
-        "status": "healthy",
-        "version": __version__,
-        "service": "Lyrica",
-        "mode": "production" if _is_production() else "development",
-        "uptime_seconds": round(time.time() - _STARTED_AT, 1),
-        "timestamp": _now(),
-    }
-
-
-@router.get("/health/ready", tags=["Meta"], summary="Readiness probe")
-async def readiness():
-    """Readiness probe: report optional Redis connectivity, never fail on it."""
-    state = await aredis_status()
-    return {
-        "status": "ready",
-        "version": __version__,
-        "service": "Lyrica",
-        "redis": "connected" if state == "connected" else "unavailable",
-        "timestamp": _now(),
-    }
+@router.get("/cache", tags=["Meta"], summary="Public cached request count", dependencies=[Depends(rate_limit)])
+async def public_cache():
+    """Public cache summary: returns only total cached requests (no backend/Redis/L1/L3 breakdown)."""
+    try:
+        cs = await asyncio.to_thread(cache_stats)
+        l1 = int(cs.get("l1_entries") or 0)
+        disk = int(cs.get("disk_l3_files") or 0)
+        redis_keys = int((cs.get("redis_l2") or {}).get("keys") or 0)
+        total = max(l1, disk, redis_keys)
+    except Exception:
+        total = 0
+    return {"total_cached_requests": total}

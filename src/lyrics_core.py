@@ -190,17 +190,22 @@ def _negative_hit(raw_key: str, scopes) -> bool:
 
 
 def _miss_is_definitive(meta: dict) -> bool:
-    """True only if every provider that was tried gave a clean answer.
+    """True if the miss is definitive enough to negative-cache.
 
-    Errors, quota/breaker skips, held/disabled providers, wrong-song rejections,
-    and fast-mode timeouts are transient or incomplete; caching them as
-    "this tier is unavailable" / "not found" would block retries for an hour.
+    Held or skipped providers make the miss incomplete. Otherwise, either every
+    tried provider answered cleanly, or a strong multi-provider consensus (>= 4
+    not_found answers outnumbering errors) confirmed the song is absent even if
+    1-2 slow upstreams timed out or returned rejected mismatches.
     """
+    if meta.get("skipped") or meta.get("held"):
+        return False
+    not_found_count = len(meta.get("not_found") or ())
+    error_count = len(meta.get("errors") or ())
+    if meta.get("outcome") == "not_found" and not_found_count >= 4 and not_found_count > error_count:
+        return True
     return not (
         meta.get("errors")
-        or meta.get("skipped")
         or meta.get("timed_out")
-        or meta.get("held")
         or meta.get("rejected")
     )
 

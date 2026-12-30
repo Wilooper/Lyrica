@@ -46,15 +46,19 @@ _SENSITIVE_CACHE_KEYS = {
 
 @pytest.fixture
 def client():
-    from src.api import admin as admin_api
+    from src.api import admin as admin_api, deps
 
     admin_api._admin_failures.clear()
     admin_api._admin_lockouts.clear()
+    with deps._lock:
+        deps._buckets.clear()
     app = create_app()
     with TestClient(app) as c:
         yield c
     admin_api._admin_failures.clear()
     admin_api._admin_lockouts.clear()
+    with deps._lock:
+        deps._buckets.clear()
 
 
 def _fake_cache_stats():
@@ -99,93 +103,85 @@ def _fake_provider_snapshot():
     }
 
 
-# ── Issue 33: Public vs Admin redaction ──────────────────────────────────────
+# ── Consolidated /health, /cache, /admin, /admin/cache, /reload tests ────────
 
 
-def test_v2_health_redacts_internals_without_admin_key(client):
+def test_public_health_and_cache_redact_internals(client):
     with (
         patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY),
         patch("src.api.meta.cache_stats", side_effect=_fake_cache_stats),
         patch("src.core.providers.snapshot", side_effect=_fake_provider_snapshot),
     ):
-        r = client.get("/v2/health")
+        r = client.get("/health")
         assert r.status_code == 200
         body = r.json()
-        assert body["v"] == 2
-        assert body["status"] == "ok"
-
-        # No singleflight or negative_cache internals
-        assert "singleflight" not in body
-        assert "negative_cache" not in body
-
-        # Provider quotas/RPM/tokens/errors must not leak
-        prov = body["providers"]["lrclib"]
-        assert prov["state"] == "degraded"
-        assert prov["disabled"] is False
-        assert not (_SENSITIVE_PROVIDER_KEYS & set(prov.keys()))
+        assert body["status"] in ("healthy", "unhealthy", "critical")
+        assert isinstance(body["active_providers"], int)
+        assert "tiers" in body
+        assert "providers" in body
+        assert "provider_details" in body
+        assert body["byok"] is True
+        assert body["ai"] is True
+        assert "redis" not in body
+        assert "cache" not in body
         assert "secret upstream trace" not in r.text
-
-        # Cache paths/sizes/evictions/keys must not leak
-        cache = body["cache"]
-        assert not (_SENSITIVE_CACHE_KEYS & set(cache.keys()))
-        assert "keys" not in str(cache)
         assert "/var/secret/lyrica/cache" not in r.text
 
+        rc = client.get("/cache")
+        assert rc.status_code == 200
+        cbody = rc.json()
+        assert set(cbody.keys()) == {"total_cached_requests"}
+        assert cbody["total_cached_requests"] == 99
 
-def test_v2_health_full_details_with_admin_key(client):
+
+def test_admin_endpoint_full_details_with_bearer_token(client):
     with (
         patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY),
         patch("src.api.meta.cache_stats", side_effect=_fake_cache_stats),
         patch("src.core.providers.snapshot", side_effect=_fake_provider_snapshot),
     ):
-        for headers in (
-            {"Authorization": f"Bearer {_ADMIN_KEY}"},
-            {"X-ADMIN-KEY": _ADMIN_KEY},
-        ):
-            r = client.get("/v2/health", headers=headers)
-            assert r.status_code == 200
-            body = r.json()
-            assert "singleflight" in body
-            assert "negative_cache" in body
-            prov = body["providers"]["lrclib"]
-            assert prov["effective_rpm"] == 15
-            assert prov["tokens"] == 4.2
-            assert prov["last_error"] == "ProviderHTTPError: 500 secret upstream trace"
-            cache = body["cache"]
-            assert cache["l1_bytes"] == 123456
-            assert cache["l1_evictions"] == 7
-            assert cache["redis_l2"]["keys"] == 99
+        # X-ADMIN-KEY is no longer accepted; only Authorization: Bearer
+        r_legacy_hdr = client.get("/admin", headers={"X-ADMIN-KEY": _ADMIN_KEY})
+        assert r_legacy_hdr.status_code == 403
+
+        r = client.get("/admin", headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
+        assert r.status_code == 200
+        body = r.json()
+        assert "singleflight" in body
+        assert "negative_cache" in body
+        assert "proxies" in body
+        assert "config" in body
+        prov = body["providers"]["health"]["lrclib"]
+        assert prov["effective_rpm"] == 15
+        assert prov["tokens"] == 4.2
+        assert prov["last_error"] == "ProviderHTTPError: 500 secret upstream trace"
+        cache = body["cache"]
+        assert cache["l1_bytes"] == 123456
+        assert cache["l1_evictions"] == 7
+        assert cache["redis_l2"]["keys"] == 99
 
 
-def test_cache_stats_redacts_internals_without_admin_key(client):
+def test_admin_cache_requires_bearer_token(client):
     with (
         patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY),
         patch("src.api.meta.cache_stats", side_effect=_fake_cache_stats),
     ):
-        r = client.get("/cache/stats")
-        assert r.status_code == 200
-        body = r.json()
-        assert body["status"] == "success"
-        assert body["backend"] == "redis+memory+disk"
-        assert body["redis_l2"] == {"connected": True}
-        assert not (_SENSITIVE_CACHE_KEYS & set(body.keys()))
+        r = client.get("/admin/cache")
+        assert r.status_code in (403, 429)
         assert "/var/secret/lyrica/cache" not in r.text
+        assert "redis_l2" not in r.text
 
+        from src.api import admin as admin_api
 
-def test_cache_stats_full_details_with_admin_key(client):
-    with (
-        patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY),
-        patch("src.api.meta.cache_stats", side_effect=_fake_cache_stats),
-    ):
-        r = client.get("/cache/stats", headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
-        assert r.status_code == 200
-        body = r.json()
+        admin_api._admin_failures.clear()
+        admin_api._admin_lockouts.clear()
+
+        r_ok = client.get("/admin/cache", headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
+        assert r_ok.status_code == 200
+        body = r_ok.json()
         assert body["status"] == "success"
         assert body["l1_bytes"] == 123456
-        assert body["l1_evictions"] == 7
-        assert body["disk_l3_files"] == 15
         assert body["redis_l2"] == {"connected": True, "keys": 99}
-        assert body["cache_dir"] == "/var/secret/lyrica/cache"
 
 
 def test_public_endpoints_do_not_trigger_admin_lockout(client):
@@ -195,11 +191,10 @@ def test_public_endpoints_do_not_trigger_admin_lockout(client):
         patch("src.core.providers.snapshot", side_effect=_fake_provider_snapshot),
     ):
         for _ in range(10):
-            assert client.get("/v2/health").status_code == 200
-            assert client.get("/v2/health", headers={"X-ADMIN-KEY": "wrong"}).status_code == 200
-            assert client.get("/cache/stats").status_code == 200
+            assert client.get("/health").status_code == 200
+            assert client.get("/cache").status_code == 200
         # Legitimate admin call must still work
-        r = client.get("/admin/cache/stats", headers={"X-ADMIN-KEY": _ADMIN_KEY})
+        r = client.get("/admin/cache", headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
         assert r.status_code == 200
 
 
@@ -207,53 +202,44 @@ def test_admin_endpoints_and_metrics_require_admin_key(client, monkeypatch):
     monkeypatch.setenv("LYRICA_METRICS", "true")
     monkeypatch.setenv("LYRICA_METRICS_PUBLIC", "false")
     with patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY):
-        for path in (
-            "/config/status",
-            "/admin/cache/stats",
-            "/admin/status.json",
-            "/admin/providers",
-            "/admin/doctor",
-            "/admin/index/stats",
-            "/metrics",
+        for method, path in (
+            ("GET", "/admin"),
+            ("GET", "/admin/cache"),
+            ("DELETE", "/admin/cache"),
+            ("POST", "/reload"),
+            ("GET", "/admin/providers"),
+            ("GET", "/admin/doctor"),
+            ("GET", "/admin/index/stats"),
+            ("GET", "/metrics"),
         ):
-            r_unauth = client.get(path)
-            assert r_unauth.status_code in (403, 429), f"{path} should require admin key"
+            r_unauth = client.request(method, path)
+            assert r_unauth.status_code in (403, 429), f"{method} {path} should require admin key"
 
-        # Verify valid key grants access (reset lockout state from above)
         from src.api import admin as admin_api
 
         admin_api._admin_failures.clear()
         admin_api._admin_lockouts.clear()
 
-        for path in (
-            "/config/status",
-            "/admin/cache/stats",
-            "/admin/status.json",
-            "/admin/providers",
-            "/admin/doctor",
-            "/admin/index/stats",
-            "/metrics",
+        for method, path in (
+            ("GET", "/admin"),
+            ("GET", "/admin/cache"),
+            ("POST", "/reload"),
+            ("GET", "/admin/providers"),
+            ("GET", "/admin/doctor"),
+            ("GET", "/admin/index/stats"),
+            ("GET", "/metrics"),
         ):
-            r_auth = client.get(path, headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
-            assert r_auth.status_code == 200, f"{path} should succeed with admin key"
+            r_auth = client.request(method, path, headers={"Authorization": f"Bearer {_ADMIN_KEY}"})
+            assert r_auth.status_code == 200, f"{method} {path} should succeed with admin key"
 
 
-def test_lightweight_health_probes_remain_public(client):
-    r_live = client.get("/health")
-    assert r_live.status_code == 200
-    body_live = r_live.json()
-    assert body_live["status"] == "healthy"
-    assert not (_SENSITIVE_CACHE_KEYS & set(body_live.keys()))
-    assert "providers" not in body_live
-
-    r_ready = client.get("/health/ready")
-    assert r_ready.status_code == 200
-    body_ready = r_ready.json()
-    assert body_ready["status"] == "ready"
-    assert "providers" not in body_ready
-
-
-# ── Issue 36: Shared helpers and all v1/v2 routes preserved ──────────────────
+def test_docs_protected_in_production(client, monkeypatch):
+    monkeypatch.setenv("LYRICA_ENV", "production")
+    with patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY):
+        assert client.get("/docs").status_code == 403
+        assert client.get("/openapi.json").status_code == 403
+        assert client.get("/docs", headers={"Authorization": f"Bearer {_ADMIN_KEY}"}).status_code == 200
+        assert client.get("/openapi.json", headers={"Authorization": f"Bearer {_ADMIN_KEY}"}).status_code == 200
 
 
 def test_shared_health_and_cache_helpers_exist():
@@ -261,7 +247,6 @@ def test_shared_health_and_cache_helpers_exist():
 
     assert callable(getattr(meta, "build_cache_stats_payload", None))
     assert callable(getattr(meta, "build_providers_health_payload", None))
-    assert callable(getattr(meta, "build_health_v2_payload", None))
     assert callable(getattr(meta, "redis_status", None))
 
     with (
@@ -270,25 +255,10 @@ def test_shared_health_and_cache_helpers_exist():
     ):
         pub_cache = meta.build_cache_stats_payload(include_details=False)
         adm_cache = meta.build_cache_stats_payload(include_details=True)
-        assert not (_SENSITIVE_CACHE_KEYS & set(pub_cache.keys()))
+        assert pub_cache == {}
         assert adm_cache["l1_bytes"] == 123456
 
         pub_prov = meta.build_providers_health_payload(include_details=False)
         adm_prov = meta.build_providers_health_payload(include_details=True)
-        assert not (_SENSITIVE_PROVIDER_KEYS & set(pub_prov["lrclib"].keys()))
+        assert pub_prov == {}
         assert adm_prov["lrclib"]["effective_rpm"] == 15
-
-
-def test_all_v1_and_v2_routes_preserved(client):
-    with (
-        patch("src.lyrics_core.ADMIN_KEY", _ADMIN_KEY),
-        patch("src.api.meta.cache_stats", side_effect=_fake_cache_stats),
-        patch("src.core.providers.snapshot", side_effect=_fake_provider_snapshot),
-    ):
-        assert client.get("/health").status_code == 200
-        assert client.get("/health/ready").status_code == 200
-        assert client.get("/v2/health").status_code == 200
-        assert client.get("/cache/stats").status_code == 200
-        assert client.get("/admin/status").status_code == 200
-        assert client.get("/admin/cache/stats", headers={"Authorization": f"Bearer {_ADMIN_KEY}"}).status_code == 200
-        assert client.get("/admin/status.json", headers={"Authorization": f"Bearer {_ADMIN_KEY}"}).status_code == 200

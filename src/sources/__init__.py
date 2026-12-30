@@ -36,7 +36,10 @@ def _try_import(name: str, module: str, cls: str):
         logger.warning(f"Fetcher '{name}' unavailable: {e}")
 
 # ── Active fetchers ──────────────────────────────────────────────────────────
-_try_import("genius",         "src.sources.genius_fetcher",      "GeniusFetcher")
+if os.getenv("GENIUS_TOKEN"):
+    _try_import("genius",     "src.sources.genius_fetcher",      "GeniusFetcher")
+else:
+    logger.info("Genius fetcher skipped (set GENIUS_TOKEN to enable)")
 _try_import("lrclib",         "src.sources.lrclib_fetcher",      "LRCLIBFetcher")
 _try_import("lrcmux",         "src.sources.lrcmux_fetcher",      "LrcmuxFetcher")
 

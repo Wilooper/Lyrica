@@ -54,16 +54,16 @@ def test_oversized_input_is_rejected(client):
 
 
 def test_admin_cache_clear_is_post_only(client):
-    assert client.get("/admin/cache/clear").status_code == 405
-    assert client.post("/admin/cache/clear").status_code == 403
-    ok = client.post(
-        "/admin/cache/clear", headers={"X-ADMIN-KEY": "test-admin-key"}
+    assert client.post("/admin/cache").status_code == 405
+    assert client.delete("/admin/cache").status_code == 403
+    ok = client.delete(
+        "/admin/cache", headers={"Authorization": "Bearer test-admin-key"}
     )
     assert ok.status_code == 200
 
 
 def test_suggestion_endpoint_removed(client):
-    assert client.get("/suggestion?q=test").status_code == 410
+    assert client.get("/suggestion?q=test").status_code == 404
 
 
 def test_clear_cache_clears_auxiliary_caches():
@@ -152,5 +152,6 @@ def test_health_is_lightweight(client):
     body = response.get_json()
     assert response.status_code == 200
     assert body["status"] == "healthy"
-    assert body["service"] == "Lyrica"
+    assert isinstance(body["active_providers"], int)
+    assert "redis" not in body
     assert response.headers.get("X-Request-ID")

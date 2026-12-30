@@ -259,15 +259,17 @@ _LYRICS_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-# ``/lyrics`` and ``/lyrics/`` are kept as hidden aliases of ``/v2/lyrics`` so
+# ``/lyrics/`` and ``/v2/lyrics`` are kept as hidden aliases of ``/lyrics`` so
 # existing clients keep working while /docs lists the endpoint once.
 @router.get(
-    "/v2/lyrics",
+    "/lyrics",
     tags=["Lyrics"],
     summary="Fetch lyrics",
     responses=_LYRICS_RESPONSES,
     dependencies=[Depends(rate_limit)],
 )
+@router.get("/lyrics/", include_in_schema=False, dependencies=[Depends(rate_limit)])
+@router.get("/v2/lyrics", include_in_schema=False, dependencies=[Depends(rate_limit)])
 async def v2_lyrics(
     request: Request,
     background_tasks: BackgroundTasks,

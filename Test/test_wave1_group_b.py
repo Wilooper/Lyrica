@@ -24,7 +24,6 @@ from src.api import deps
 from src.asgi import app
 from src.cache import clear_cache
 from src.engines import trending_engine
-from src.groq_key_manager import get_key_manager
 from src.sources import ALL_FETCHERS
 from src.translation_cache import clear_translation_cache
 
@@ -181,85 +180,14 @@ class TestTrustedProxyAndRedisRateLimit:
         asyncio.run(run())
 
 
-# ── Issue 11: mood=true and metadata=true on /lyrics/ ────────────────────────
-
-
-class TestMoodAndMetadata:
-    def test_mood_true_neutral_shape_matches_fixture(self, client):
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&mood=true")
-        assert resp.status_code == 200
-        body = resp.json()
-        mood = body["mood_analysis"]
-        assert "error" not in mood
-        sentiment = mood["sentiment"]
-        assert set(("polarity", "subjectivity", "mood")).issubset(sentiment.keys())
-        assert sentiment["mood"] == "Neutral"
-        top_words = mood["top_words"]
-        assert isinstance(top_words, list)
-        assert len(top_words) <= 5
-        assert ["look", 2] in top_words
-        assert ["stars", 1] in top_words
-
-    def test_mood_true_positive(self, client):
-        body = client.get("/lyrics/?artist=A&song=Positive&mood=true").json()
-        sentiment = body["mood_analysis"]["sentiment"]
-        assert sentiment["polarity"] > 0
-        assert sentiment["mood"] == "Positive"
-
-    def test_mood_true_negative(self, client):
-        body = client.get("/lyrics/?artist=A&song=Negative&mood=true").json()
-        sentiment = body["mood_analysis"]["sentiment"]
-        assert sentiment["polarity"] < 0
-        assert sentiment["mood"] == "Negative"
-
-    def test_metadata_true_returns_formatted_metadata(self, client, monkeypatch):
-        async def fake_meta(artist, song):
-            return {
-                "success": True,
-                "metadata": {
-                    "title": song,
-                    "artist": artist,
-                    "album": "Parachutes",
-                    "duration_ms": 266000,
-                },
-                "sources": ["MusicBrainz"],
-            }
-
-        import src.metadata_extractor as me
-        monkeypatch.setattr(me, "get_song_metadata_async", fake_meta)
-
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&metadata=true")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert "metadata_error" not in body
-        assert body["metadata"]["title"] == "Yellow"
-        assert body["metadata"]["artist"] == "Coldplay"
-        assert body["metadata"]["album"] == "Parachutes"
-
-    def test_metadata_true_upstream_failure_sets_metadata_error(self, client, monkeypatch):
-        async def fail_meta(artist, song):
-            raise RuntimeError("upstream boom")
-
-        import src.metadata_extractor as me
-        monkeypatch.setattr(me, "get_song_metadata_async", fail_meta)
-
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&metadata=true")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["status"] == "success"
-        assert body["data"]["lyrics"]
-        assert "metadata_error" in body
-
-
 # ── Issue 12: Removed endpoints & query params ──────────────────────────────
 
 
 class TestRemovedEndpointsAndParams:
     @pytest.mark.parametrize("path", ["/suggestion", "/suggestion/"])
-    def test_suggestion_returns_410_gone(self, client, path):
+    def test_suggestion_returns_404(self, client, path):
         resp = client.get(path)
-        assert resp.status_code == 410
-        assert "/suggestion" in resp.json()["error"]["message"]
+        assert resp.status_code == 404
 
     @pytest.mark.parametrize("path", ["/api/jiosaavn/search", "/api/jiosaavn/play"])
     def test_jiosaavn_returns_410_gone(self, client, path):
@@ -267,83 +195,23 @@ class TestRemovedEndpointsAndParams:
         assert resp.status_code == 410
 
     def test_removed_key_query_param_rejected(self, client):
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&key=secret123")
+        resp = client.get("/lyrics?artist=Coldplay&song=Yellow&key=secret123")
         assert resp.status_code == 400
         msg = resp.json()["error"]["message"]
         assert "Authorization: Bearer" in msg or "X-ADMIN-KEY" in msg
 
     def test_removed_proxy_query_param_rejected(self, client):
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&proxy=http://127.0.0.1:8080")
+        resp = client.get("/lyrics?artist=Coldplay&song=Yellow&proxy=http://127.0.0.1:8080")
         assert resp.status_code == 400
         msg = resp.json()["error"]["message"]
         assert "PROXY_URL" in msg
 
-    @pytest.mark.parametrize("seq", ["4", "5", "6", "netease", "megalobiz", "musixmatch", "2,4"])
-    def test_removed_sequence_ids_rejected(self, client, seq):
-        resp = client.get(f"/lyrics/?artist=Coldplay&song=Yellow&sequence={seq}")
-        assert resp.status_code == 400
-        msg = resp.json()["error"]["message"].lower()
-        assert "removed" in msg or "no longer exist" in msg
-
-
-# ── Translation caching & analytics on /lyrics/ ─────────────────────────────
-
-
-class TestLegacyTranslationCacheAndAnalytics:
-    def test_translation_cache_hit_and_miss(self, client, monkeypatch):
-        km = get_key_manager()
-        monkeypatch.setattr(type(km), "has_keys", property(lambda self: True))
-
-        calls = 0
-
-        async def fake_process(lines, language, translate=False, romanize=False):
-            nonlocal calls
-            calls += 1
-            return {
-                "translated": [f"ES:{line}" for line in lines] if translate else None,
-                "romanized": None,
-                "metadata": {"target_language": language, "processed_by": "mock", "cached_from": "fresh"},
-            }
-
-        import src.groq_processor as gp
-        monkeypatch.setattr(gp, "process_lyrics", fake_process)
-
-        r1 = client.get("/lyrics/?artist=Coldplay&song=Yellow&translate=true&language=es").json()
-        assert r1["data"]["translated_lyrics"].startswith("ES:Look at the stars")
-        assert calls == 1
-
-        r2 = client.get("/lyrics/?artist=Coldplay&song=Yellow&translate=true&language=es").json()
-        assert r2["data"]["translated_lyrics"].startswith("ES:Look at the stars")
-        assert r2["data"]["translation_metadata"]["cached_from"] == "cache"
-        assert calls == 1
-
-    def test_translation_empty_result_not_cached(self, client, monkeypatch):
-        km = get_key_manager()
-        monkeypatch.setattr(type(km), "has_keys", property(lambda self: True))
-
-        async def empty_process(lines, language, translate=False, romanize=False):
-            return {
-                "translated": [],
-                "romanized": None,
-                "metadata": {"target_language": language, "processed_by": "mock"},
-            }
-
-        import src.groq_processor as gp
-        import src.api.legacy as legacy_mod
-        monkeypatch.setattr(gp, "process_lyrics", empty_process)
-        save_mock = MagicMock()
-        monkeypatch.setattr(legacy_mod, "save_translation_cache", save_mock)
-
-        resp = client.get("/lyrics/?artist=Coldplay&song=Yellow&translate=true&language=es")
-        assert resp.status_code == 200
-        save_mock.assert_not_called()
-
-    def test_legacy_lyrics_records_user_query(self, client, monkeypatch):
+    def test_lyrics_records_user_query(self, client, monkeypatch):
         record_mock = MagicMock()
         monkeypatch.setattr(trending_engine, "record_user_query", record_mock)
 
         resp = client.get(
-            "/lyrics/?artist=Coldplay&song=Yellow",
+            "/lyrics?artist=Coldplay&song=Yellow",
             headers={"CF-IPCountry": "DE"},
         )
         assert resp.status_code == 200

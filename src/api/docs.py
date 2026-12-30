@@ -9,14 +9,14 @@ from __future__ import annotations
 
 from fastapi import Depends
 from fastapi.routing import APIRoute
-from fastapi.security import APIKeyHeader, HTTPBearer
+from fastapi.security import HTTPBearer
 
 TAGS_METADATA = [
     {"name": "Lyrics", "description": "Fetch lyrics (plain, line, word or syllable synced)."},
     {"name": "Metadata", "description": "Song metadata without lyrics."},
-    {"name": "Catalog", "description": "Trending charts, analytics, and search suggestions."},
-    {"name": "Meta", "description": "Capabilities, health and cache statistics."},
-    {"name": "Admin", "description": "Admin-only: cache clearing, proxy pool and config. Use **Authorize**."},
+    {"name": "Catalog", "description": "Trending charts and analytics."},
+    {"name": "Meta", "description": "Health, capabilities, and public cache count."},
+    {"name": "Admin", "description": "Admin-only (Authorization: Bearer): diagnostics, cache, proxies, and reload."},
 ]
 
 
@@ -29,19 +29,12 @@ def unique_operation_id(route: APIRoute) -> str:
 _bearer = HTTPBearer(
     auto_error=False,
     scheme_name="AdminBearer",
-    description="Admin key as a Bearer token (preferred).",
-)
-_key_header = APIKeyHeader(
-    name="X-ADMIN-KEY",
-    auto_error=False,
-    scheme_name="AdminKeyHeader",
-    description="Legacy admin key header.",
+    description="Admin key as a Bearer token.",
 )
 
 
-async def _declare_admin_auth(_bearer_cred=Depends(_bearer), _key=Depends(_key_header)) -> None:
-    """Registers the admin security schemes in OpenAPI. Does not authorise:
-    each handler still checks the key itself, exactly as before."""
+async def _declare_admin_auth(_bearer_cred=Depends(_bearer)) -> None:
+    """Registers the AdminBearer security scheme in OpenAPI."""
     return None
 
 

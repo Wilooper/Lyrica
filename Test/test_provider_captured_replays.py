@@ -66,3 +66,40 @@ def test_replay_captured_trace_through_real_parser(filename: str, monkeypatch):
     assert res is not None, f"{prov} real parser returned None when replaying captured trace"
     assert res["source"] == rec["result_meta"]["source"]
     assert res["title"] == rec["result_meta"]["title"]
+
+
+@pytest.mark.parametrize("filename", [f for f in CAP_FILES if f != "kuwo.json"])
+def test_replay_captured_trace_through_new_provider(filename: str):
+    from src.providers.contract import Query
+    from src.providers.registry import PROVIDERS_BY_NAME
+
+    rec = json.loads((CAP_DIR / filename).read_text(encoding="utf-8"))
+    prov_name = rec["provider"]
+    prov = PROVIDERS_BY_NAME[prov_name]
+    steps = list(rec["steps"])
+    idx = {"i": 0}
+
+    class _ReplayHttp:
+        async def get(self, url, *, params=None, headers=None, timeout=None, allow_404=False):
+            pos = idx["i"]
+            if pos >= len(steps):
+                return httpx.Response(404, text="unexpected extra request", request=httpx.Request("GET", url))
+            step = steps[pos]
+            idx["i"] = pos + 1
+            hdrs = {"content-type": step["content_type"]} if step.get("content_type") else {}
+            return httpx.Response(int(step["status_code"]), headers=hdrs, text=step["body"], request=httpx.Request("GET", url))
+
+        async def post(self, url, *, json=None, data=None, headers=None, timeout=None, allow_404=False):
+            return await self.get(url, headers=headers, timeout=timeout, allow_404=allow_404)
+
+    want_tier = "word" if (prov_name == "kugou") else ("line" if rec["timestamps"] else "plain")
+    cands = asyncio.run(prov.search(Query(artist=rec["artist"], song=rec["song"], want_tier=want_tier), _ReplayHttp()))
+    assert cands, f"{prov_name} new Provider.search() returned empty on captured trace"
+
+    raw = None
+    for cand in cands[:3]:
+        raw = asyncio.run(prov.get_lyrics(cand, want_tier, _ReplayHttp()))
+        if raw is not None:
+            break
+    assert raw is not None, f"{prov_name} new Provider.get_lyrics() returned None on captured trace"
+    assert raw.text.strip()

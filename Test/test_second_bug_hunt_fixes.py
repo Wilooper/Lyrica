@@ -113,4 +113,4 @@ def test_translation_cache_key_normalizes_identity():
 def test_suggestion_route_removed():
     app = create_app()
     with TestClient(app) as client:
-        assert client.get("/suggestion?q=Imagine").status_code == 410
+        assert client.get("/suggestion?q=Imagine").status_code == 404

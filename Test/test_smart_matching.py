@@ -188,3 +188,36 @@ def test_controller_flags_wrong_song_and_moves_to_next_provider(isolated, monkey
     finally:
         ALL_FETCHERS.clear()
         ALL_FETCHERS.update(saved)
+
+
+def test_controller_populates_meta_skipped_on_cooldown(isolated, monkeypatch):
+    import time
+
+    class _Dummy:
+        source_name = "lrclib"
+        tiers = ("line", "plain")
+        regions = ()
+        scripts = ()
+
+        async def fetch(self, artist, song, timestamps=False, **kwargs):
+            return None
+
+    saved = dict(ALL_FETCHERS)
+    monkeypatch.setattr(fetch_controller, "_SOURCE_ORDER", ["lrclib"])
+    try:
+        ALL_FETCHERS.clear()
+        ALL_FETCHERS["lrclib"] = _Dummy()
+        st = providers.get_state("lrclib")
+        with st.lock:
+            st.cooldown_until = time.time() + 600
+        meta: dict = {}
+        out = asyncio.run(
+            fetch_controller.fetch_lyrics_controller(
+                "Coldplay", "Yellow", timestamps=False, sequence=["lrclib"], pass_param=True, meta=meta
+            )
+        )
+        assert out["status"] == "error"
+        assert any(s["provider"] == "lrclib" and s["reason"] == "rate_limited" for s in meta["skipped"])
+    finally:
+        ALL_FETCHERS.clear()
+        ALL_FETCHERS.update(saved)

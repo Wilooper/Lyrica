@@ -31,7 +31,9 @@ def _clean(text: str) -> str:
 def _looks_html_error(text: str) -> bool:
     if not text:
         return False
-    low = text[:1024].lower()
+    low = text[:2048].lower()
+    if "genie.co.kr" in low or "searchsong" in low:
+        return False
     return ("<html" in low or "<!doctype" in low) and (
         "403" in low or "404" in low or "502" in low or "503" in low or "cloudflare" in low or "error" in low
     )

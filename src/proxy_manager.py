@@ -237,6 +237,19 @@ class ProxyManager:
                 for entry in self._proxies
             ]
 
+    def list_full(self) -> list[dict]:
+        """Return full proxy details (including credentials) for authenticated /admin."""
+        with self._lock:
+            return [
+                {
+                    "proxy":      entry.url,
+                    "masked":     entry.masked,
+                    "available":  entry.is_available(),
+                    "fail_count": entry.fail_count,
+                }
+                for entry in self._proxies
+            ]
+
     def size(self) -> int:
         """Return the number of proxies in the pool."""
         with self._lock:

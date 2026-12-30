@@ -57,7 +57,9 @@ class GenieFetcher(BaseFetcher):
             })
             if len(out) >= _MAX_RESULTS:
                 break
-        if not out and looks_like_html_garbage(resp.text):
+        low_head = resp.text[:2048].lower()
+        is_genie_search = "genie.co.kr" in low_head or "searchsong" in low_head
+        if not out and not is_genie_search and looks_like_html_garbage(resp.text):
             raise ProviderBadResponse("Genie returned HTML error page instead of search results")
         if not out and resp.text.strip().startswith("{"):
             raise ProviderBadResponse("Genie returned unexpected JSON instead of search HTML")

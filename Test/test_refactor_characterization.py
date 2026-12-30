@@ -232,24 +232,15 @@ def test_char_v1_and_v2_response_contracts(isolated, monkeypatch):
         app = create_app()
         client = TestClient(app)
 
-        # /lyrics/ (v1 legacy envelope)
-        r1 = client.get("/lyrics/", params={"artist": "Coldplay", "song": "Yellow", "timestamps": "true"})
-        assert r1.status_code == 200
-        b1 = r1.json()
-        assert b1["status"] == "success"
-        assert "data" in b1
-        assert b1["data"]["source"] == "prov_line"
-        assert b1["data"]["lyrics"]
-        assert isinstance(b1["data"]["timed_lyrics"], list)
-
-        # /v2/lyrics (v2 compact envelope)
-        r2 = client.get("/v2/lyrics", params={"artist": "Coldplay", "song": "Yellow", "tier": "line"})
-        assert r2.status_code == 200
-        b2 = r2.json()
-        assert {"v", "tier", "src", "artist", "title", "lines", "dur"}.issubset(b2.keys())
-        assert b2["tier"] == "line"
-        assert b2["src"] == "prov_line"
-        assert r2.headers.get("X-Cache-Tier") == "line"
+        # /lyrics and /v2/lyrics (unified compact envelope)
+        for path in ("/lyrics", "/v2/lyrics"):
+            r2 = client.get(path, params={"artist": "Coldplay", "song": "Yellow", "tier": "line"})
+            assert r2.status_code == 200
+            b2 = r2.json()
+            assert {"v", "tier", "src", "artist", "title", "lines", "dur"}.issubset(b2.keys())
+            assert b2["tier"] == "line"
+            assert b2["src"] == "prov_line"
+            assert r2.headers.get("X-Cache-Tier") == "line"
     finally:
         ALL_FETCHERS.clear()
         ALL_FETCHERS.update(saved)

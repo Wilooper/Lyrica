@@ -40,7 +40,7 @@ def spec(app):
 
 # ── /docs ────────────────────────────────────────────────────────────────────
 def test_lyrics_endpoint_has_fillable_required_fields(spec):
-    params = {p["name"]: p for p in spec["paths"]["/v2/lyrics"]["get"]["parameters"]}
+    params = {p["name"]: p for p in spec["paths"]["/lyrics"]["get"]["parameters"]}
     assert params["artist"]["required"] and params["song"]["required"]
     assert set(params["tier"]["schema"]["anyOf"][0]["enum"]) == set(TIERS)
     for name in ("translate", "fast", "lite", "allow_lower", "sequence", "duration"):
@@ -58,7 +58,7 @@ def test_every_documented_get_with_input_declares_it(spec):
 
 def test_no_duplicate_or_alias_paths_in_docs(spec):
     paths = set(spec["paths"])
-    for hidden in ("/lyrics", "/lyrics/", "/metadata/", "/admin/cache/stats", "/admin/cache/clear", "/", "/app", "/favicon.ico"):
+    for hidden in ("/lyrics/", "/v2/lyrics", "/v2/capabilities", "/metadata/", "/admin/cache/stats", "/admin/cache/clear", "/", "/app", "/favicon.ico"):
         assert hidden not in paths, hidden
     # no path appears both with and without a trailing slash
     stripped = [p.rstrip("/") or "/" for p in paths]
@@ -71,17 +71,17 @@ def test_operation_ids_are_unique(spec):
 
 
 def test_proxy_remove_documents_delete_only(spec):
-    assert set(spec["paths"]["/v2/proxy/remove"]) == {"delete"}
+    assert set(spec["paths"]["/proxy/remove"]) == {"delete"}
 
 
 def test_admin_routes_show_authorize(spec):
-    assert {"AdminBearer", "AdminKeyHeader"} <= set(spec["components"]["securitySchemes"])
-    assert spec["paths"]["/v2/proxy/list"]["get"]["security"]
-    assert "security" not in spec["paths"]["/v2/lyrics"]["get"]
+    assert "AdminBearer" in set(spec["components"]["securitySchemes"])
+    assert spec["paths"]["/proxy/list"]["get"]["security"]
+    assert "security" not in spec["paths"]["/lyrics"]["get"]
 
 
 # ── hidden aliases and historical error envelopes still work ─────────────────
-@pytest.mark.parametrize("path", ["/v2/lyrics"])
+@pytest.mark.parametrize("path", ["/lyrics", "/lyrics/", "/v2/lyrics"])
 def test_lyrics_aliases_keep_missing_param_envelope(client, path):
     r = client.get(path)
     assert r.status_code == 400
@@ -96,15 +96,14 @@ def test_metadata_missing_params_is_400_not_422(client, path):
 
 
 def test_other_required_params_keep_400_envelopes(client):
-    assert client.get("/suggestion").status_code == 410
+    assert client.get("/suggestion").status_code == 404
     assert client.get("/api/jiosaavn/search").status_code == 410
     assert client.get("/api/jiosaavn/play").status_code == 410
 
 
 def test_hidden_admin_aliases_still_enforce_auth(client):
-    assert client.post("/admin/cache/clear").status_code == 403
-    assert client.post("/v2/proxy/remove").status_code == 403
-    assert client.delete("/v2/proxy/remove").status_code == 403
+    assert client.delete("/admin/cache").status_code == 403
+    assert client.delete("/proxy/remove").status_code == 403
 
 
 def test_bad_tier_is_400_and_tier_is_case_insensitive(client, monkeypatch):
@@ -197,7 +196,9 @@ def test_every_fetcher_declares_valid_tiers():
 
 
 def test_capability_codes():
-    expected = {"genius": "P", "lrclib": "WLP", "unison": "WLP", "kugou": "WLP", "kuwo": "LP"}
+    expected = {"lyricsovh": "P", "lrclib": "WLP", "unison": "SWLP", "better_lyrics": "SWLP", "kugou": "WLP", "kuwo": "LP"}
+    if "genius" in ALL_FETCHERS:
+        expected["genius"] = "P"
     for name, code in expected.items():
         assert tier_code(ALL_FETCHERS[name]) == code, name
 
@@ -210,10 +211,10 @@ def test_controller_routing_tables_follow_declared_tiers():
 
 
 def test_capabilities_endpoint_lists_provider_details(client):
-    body = client.get("/v2/capabilities").json()
+    body = client.get("/health").json()
     assert set(body["provider_details"]) == set(body["providers"])
-    assert body["provider_details"]["unison"]["code"] == "WLP"
-    assert body["provider_details"]["genius"]["tiers"] == ["plain"]
+    assert body["provider_details"]["unison"]["code"] == "SWLP"
+    assert body["provider_details"]["lyricsovh"]["tiers"] == ["plain"]
 
 
 def test_home_fetcher_table_is_generated_from_registry(client):

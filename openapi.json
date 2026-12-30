@@ -2,57 +2,17 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Lyrica",
-    "description": "Lyrics aggregator API. `GET /v2/lyrics` returns plain, line, word or syllable synced lyrics from many providers; `GET /v2/capabilities` shows which providers support which tier (S=syllable, W=word, L=line, P=plain).",
+    "description": "Lyrics aggregator API. `GET /lyrics` returns plain, line, word or syllable synced lyrics from many providers; `GET /health` reports system health and provider capabilities; `GET /cache` reports public cached request count.\n\nAdmin endpoints accept `Authorization: Bearer <key>`.",
     "version": "2.0.0b1"
   },
   "paths": {
-    "/v2/capabilities": {
-      "get": {
-        "tags": [
-          "Meta"
-        ],
-        "summary": "Providers and what each supports",
-        "description": "Describe what this instance supports (S=syllable, W=word, L=line, P=plain).",
-        "operationId": "meta_capabilities",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v2/health": {
-      "get": {
-        "tags": [
-          "Meta"
-        ],
-        "summary": "Provider breakers, quotas and cache",
-        "description": "Provider breaker/quota state, queue stats, and cache stats.",
-        "operationId": "meta_health_v2",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/health": {
       "get": {
         "tags": [
           "Meta"
         ],
-        "summary": "Liveness probe",
-        "description": "Liveness probe (no network I/O, async so threadpool saturation never stalls it).",
+        "summary": "System health and provider capabilities",
+        "description": "Public health & capabilities check (healthy | unhealthy | critical).\n\nReports overall status, active providers, and supported tiers without\nexposing internal Redis, cache breakdown, or sensitive configuration.",
         "operationId": "meta_health",
         "responses": {
           "200": {
@@ -66,14 +26,14 @@
         }
       }
     },
-    "/health/ready": {
+    "/cache": {
       "get": {
         "tags": [
           "Meta"
         ],
-        "summary": "Readiness probe",
-        "description": "Readiness probe: report optional Redis connectivity, never fail on it.",
-        "operationId": "meta_readiness",
+        "summary": "Public cached request count",
+        "description": "Public cache summary: returns only total cached requests (no backend/Redis/L1/L3 breakdown).",
+        "operationId": "meta_public_cache",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -86,7 +46,7 @@
         }
       }
     },
-    "/v2/lyrics": {
+    "/lyrics": {
       "get": {
         "tags": [
           "Lyrics"
@@ -165,7 +125,6 @@
                 }
               ],
               "description": "If the requested tier is unavailable, return the best lower tier instead of 404.",
-              "default": "true",
               "title": "Allow Lower"
             },
             "description": "If the requested tier is unavailable, return the best lower tier instead of 404."
@@ -349,6 +308,28 @@
             "description": "Provider order: comma-separated names or ids, e.g. `lrclib,netease` or `2,4`."
           },
           {
+            "name": "pass",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only use providers in `sequence`, with no fallback.",
+              "title": "Pass"
+            },
+            "description": "Only use providers in `sequence`, with no fallback."
+          },
+          {
             "name": "config",
             "in": "query",
             "required": false,
@@ -528,14 +509,14 @@
         }
       }
     },
-    "/cache/stats": {
+    "/admin": {
       "get": {
         "tags": [
-          "Meta"
+          "Admin"
         ],
-        "summary": "Cache statistics",
-        "description": "Cache statistics (public; filesystem paths are redacted).",
-        "operationId": "meta_route_cache_stats",
+        "summary": "Consolidated admin diagnostics",
+        "description": "Consolidated admin endpoint: Redis, cache, providers, proxies (with credentials), config, and logs.",
+        "operationId": "admin_admin_overview",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -545,16 +526,44 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ]
       }
     },
-    "/cache/clear": {
-      "post": {
+    "/admin/cache": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Admin cache & Redis statistics",
+        "description": "Cache & Redis statistics (admin only).",
+        "operationId": "admin_route_cache_stats",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ]
+      },
+      "delete": {
         "tags": [
           "Admin"
         ],
         "summary": "Clear all caches",
-        "description": "Clear all cached data (admin only).",
+        "description": "Clear all caches (admin only).",
         "operationId": "admin_route_clear_cache",
         "responses": {
           "200": {
@@ -569,14 +578,11 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
     },
-    "/v2/proxy/set": {
+    "/proxy/set": {
       "post": {
         "tags": [
           "Admin"
@@ -613,14 +619,11 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
     },
-    "/v2/proxy/remove": {
+    "/proxy/remove": {
       "delete": {
         "tags": [
           "Admin"
@@ -657,14 +660,11 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
     },
-    "/v2/proxy/list": {
+    "/proxy/list": {
       "get": {
         "tags": [
           "Admin"
@@ -684,14 +684,11 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
     },
-    "/v2/proxy/clear": {
+    "/proxy/clear": {
       "post": {
         "tags": [
           "Admin"
@@ -711,41 +708,11 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
     },
-    "/config/status": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "summary": "Active .lyrica.config values",
-        "operationId": "admin_config_status",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
-          }
-        ]
-      }
-    },
-    "/config/reload": {
+    "/reload": {
       "post": {
         "tags": [
           "Admin"
@@ -765,9 +732,6 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
@@ -792,9 +756,6 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
@@ -809,9 +770,6 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ],
         "parameters": [
@@ -874,33 +832,6 @@
         }
       }
     },
-    "/admin/status.json": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "summary": "Admin status JSON snapshot",
-        "operationId": "admin_admin_status_json",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
-          }
-        ]
-      }
-    },
     "/admin/doctor": {
       "get": {
         "tags": [
@@ -911,9 +842,6 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ],
         "parameters": [
@@ -972,9 +900,6 @@
         "security": [
           {
             "AdminBearer": []
-          },
-          {
-            "AdminKeyHeader": []
           }
         ]
       }
@@ -1372,14 +1297,8 @@
     "securitySchemes": {
       "AdminBearer": {
         "type": "http",
-        "description": "Admin key as a Bearer token (preferred).",
+        "description": "Admin key as a Bearer token.",
         "scheme": "bearer"
-      },
-      "AdminKeyHeader": {
-        "type": "apiKey",
-        "description": "Legacy admin key header.",
-        "in": "header",
-        "name": "X-ADMIN-KEY"
       }
     }
   },
@@ -1394,15 +1313,15 @@
     },
     {
       "name": "Catalog",
-      "description": "Trending charts, analytics, and search suggestions."
+      "description": "Trending charts and analytics."
     },
     {
       "name": "Meta",
-      "description": "Capabilities, health and cache statistics."
+      "description": "Health, capabilities, and public cache count."
     },
     {
       "name": "Admin",
-      "description": "Admin-only: cache clearing, proxy pool and config. Use **Authorize**."
+      "description": "Admin-only (Authorization: Bearer): diagnostics, cache, proxies, and reload."
     }
   ]
 }

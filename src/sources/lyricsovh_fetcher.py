@@ -38,6 +38,34 @@ class LyricsOvhFetcher(BaseFetcher):
         """Fetch plain lyrics for ``artist`` - ``song`` from lyrics.ovh."""
         logger.info("[lyricsovh_fetcher] searching: %s - %s", artist, song)
 
+        suf = _SUGGEST_URL.format(query=quote(f"{song} {artist}", safe=""))
+        resp = await self.http_get(suf)
+        if resp.status_code != 404:
+            try:
+                items = resp.json().get("data") or []
+            except Exception as exc:
+                raise ProviderBadResponse(f"lyrics.ovh suggest invalid JSON: {exc}") from exc
+
+            for item in items[:_MAX_CANDIDATES]:
+                title = item.get("title") or item.get("title_short") or ""
+                art = (item.get("artist") or {}).get("name") if isinstance(item.get("artist"), dict) else ""
+                if not title or not art:
+                    continue
+                text = await self._lyrics_for(art, title)
+                if text:
+                    dur_s = item.get("duration")
+                    dur_ms = int(dur_s * 1000) if isinstance(dur_s, (int, float)) and dur_s > 0 else None
+                    return build_result(
+                        source="lyricsovh",
+                        artist=art,
+                        title=title,
+                        lyrics=text,
+                        has_timestamps=False,
+                        duration_ms=dur_ms,
+                        song_id=item.get("id"),
+                        strategy="suggest_verified",
+                    )
+
         text = await self._lyrics_for(artist, song)
         if text:
             return build_result(
@@ -45,25 +73,4 @@ class LyricsOvhFetcher(BaseFetcher):
                 lyrics=text, has_timestamps=False, strategy="direct",
                 metadata_echoed=True, unverified_metadata=True,
             )
-
-        suf = _SUGGEST_URL.format(query=quote(f"{song} {artist}", safe=""))
-        resp = await self.http_get(suf)
-        if resp.status_code == 404:
-            return None
-        try:
-            items = resp.json().get("data") or []
-        except Exception as exc:
-            raise ProviderBadResponse(f"lyrics.ovh suggest invalid JSON: {exc}") from exc
-
-        for item in items[:_MAX_CANDIDATES]:
-            title = item.get("title") or item.get("title_short") or ""
-            art = (item.get("artist") or {}).get("name") if isinstance(item.get("artist"), dict) else ""
-            if not title or not art:
-                continue
-            text = await self._lyrics_for(art, title)
-            if text:
-                return build_result(
-                    source="lyricsovh", artist=art, title=title,
-                    lyrics=text, has_timestamps=False, strategy="suggest_fallback",
-                )
         return None

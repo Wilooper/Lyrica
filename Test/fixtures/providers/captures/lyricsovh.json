@@ -15,6 +15,13 @@
   "steps": [
     {
       "method": "GET",
+      "url": "https://api.lyrics.ovh/suggest/Yellow%20Coldplay",
+      "status_code": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": "{\"data\": [{\"id\": 3128096, \"title\": \"Yellow\", \"duration\": 266, \"artist\": {\"name\": \"Coldplay\"}}]}"
+    },
+    {
+      "method": "GET",
       "url": "https://api.lyrics.ovh/v1/Coldplay/Yellow",
       "status_code": 200,
       "content_type": "application/json; charset=utf-8",

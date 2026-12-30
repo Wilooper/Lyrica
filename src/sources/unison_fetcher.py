@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from urllib.parse import quote
 
-from src.core.ttml import parse_ttml
+from src.core.ttml import parse_ttml, ttml_sync_level
 from src.core.verifier import DURATION_TOLERANCE_MS, score_candidate
 from src.validator import validate_lyrics_match
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
@@ -30,7 +30,7 @@ _MAX_CANDIDATES = 3
 
 class UnisonFetcher(BaseFetcher):
     source_name = "unison"
-    tiers = ('word', 'line', 'plain')
+    tiers = ('syllable', 'word', 'line', 'plain')
     not_found_is_404 = True
     cost_per_fetch = 2
 
@@ -125,7 +125,7 @@ class UnisonFetcher(BaseFetcher):
                 song_id=str(tid),
                 album=pdata.get("album") or cand.get("album"),
                 duration_ms=cand_duration_ms,
-                sync_level="word" if (timed and any(t.get("words") for t in timed)) else ("line" if timed else None),
+                sync_level=ttml_sync_level(timed),
                 strategy="candidate_network",
             )
         return None

@@ -112,7 +112,7 @@ def test_flask_routes():
     print(f"  [PASS] GET / -> 200 (Version: {home_json.get('version')})")
 
     # Admin Cache Stats
-    r_stats = client.get("/admin/cache/stats")
+    r_stats = client.get("/admin/cache")
     # without admin key -> 403
     assert r_stats.status_code == 403
     print("  [PASS] GET /admin/cache/stats -> 403 unauthorized without key")

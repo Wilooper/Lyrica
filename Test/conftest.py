@@ -49,6 +49,31 @@ def _finalize_event_loops():
     gc.collect()
 
 
+def _clear_rate_limit_state() -> None:
+    try:
+        from src.api import admin
+
+        admin._admin_failures.clear()
+        admin._admin_lockouts.clear()
+    except Exception:
+        pass
+    try:
+        from src.api import deps
+
+        deps._buckets.clear()
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limit_and_lockout_state():
+    _clear_rate_limit_state()
+    try:
+        yield
+    finally:
+        _clear_rate_limit_state()
+
+
 def pytest_collection_modifyitems(config, items):
     if _HAS_PYTEST_ASYNCIO:
         return

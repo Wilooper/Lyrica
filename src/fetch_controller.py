@@ -563,11 +563,16 @@ async def _try_phase(
 	)
 	if meta is not None:
 		ranked_set = set(sources)
+		now = time.time()
 		for name in raw_sources:
 			if name not in ranked_set:
 				st = providers.get_state(name)
 				if st.state in ("held", "disabled", "suspect"):
 					meta["held"].append({"provider": name, "reason": st.state})
+				elif now < getattr(st, "cooldown_until", 0.0):
+					meta["skipped"].append({"provider": name, "reason": "rate_limited", "breaker": st.state})
+				elif getattr(st, "tokens", 1.0) < 1.0:
+					meta["skipped"].append({"provider": name, "reason": "quota_exhausted", "breaker": st.state})
 
 	if not sources:
 		return None
@@ -824,8 +829,15 @@ async def fetch_lyrics_controller(
 		return {"status": "success", "data": overall_fallback}
 
 	# Distinguish "nobody has this song" from "every provider broke", held/skipped
-	# providers, or a wrong-song rejection. Only a clean absence may be negative-cached.
-	if meta["skipped"] or meta["timed_out"] or meta["held"]:
+	# providers, or a wrong-song rejection. Only a clean absence (or strong multi-provider
+	# not_found consensus) may be negative-cached.
+	not_found_count = len(meta["not_found"])
+	error_count = len(meta["errors"])
+	if meta["skipped"] or meta["held"]:
+		meta["outcome"] = "incomplete"
+	elif not_found_count >= 4 and not_found_count > error_count:
+		meta["outcome"] = "not_found"
+	elif meta["timed_out"]:
 		meta["outcome"] = "incomplete"
 	elif meta["errors"]:
 		meta["outcome"] = "error"

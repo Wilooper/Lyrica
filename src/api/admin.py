@@ -46,7 +46,7 @@ def _supplied_key(request: Request) -> str | None:
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
-    return request.headers.get("X-ADMIN-KEY")
+    return None
 
 
 def _prune_admin_tracking_locked(now: float) -> None:
@@ -112,12 +112,62 @@ def _unauthorized(message: str = "Unauthorized") -> JSONResponse:
     return JSONResponse({"status": "error", "error": {"message": message}}, status_code=403)
 
 
-@router.get("/cache/stats", tags=["Meta"], summary="Cache statistics", dependencies=[Depends(rate_limit)])
+@router.get("/admin", tags=["Admin"], summary="Consolidated admin diagnostics", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+def admin_overview(request: Request):
+    """Consolidated admin endpoint: Redis, cache, providers, proxies (with credentials), config, and logs."""
+    if not _admin_ok(request):
+        return _unauthorized("Unauthorized — admin Bearer token required")
+    from src import __version__
+    from src.core.negative_cache import negative_cache
+    from src.core.profiles import resolve_profile
+    from src.core.provider_index import get_provider_index
+    from src.core.singleflight import singleflight
+    from src.logger import get_recent_logs
+
+    prof = resolve_profile()
+    cstats = build_cache_stats_payload(include_details=True)
+    pm = get_proxy_manager()
+    return {
+        "status": "success",
+        "version": __version__,
+        "uptime_s": int(time.time() - _START_TIME),
+        "profile": {
+            "name": prof.name,
+            "reason": prof.reason,
+            "workers": prof.workers,
+            "l1_max_mb": prof.l1_max_mb,
+            "lookup_concurrency": prof.lookup_concurrency,
+        },
+        "redis": {
+            "status": check_redis_status(),
+            **(cstats.get("redis_l2") or {}),
+        },
+        "cache": cstats,
+        "singleflight": singleflight.stats(),
+        "negative_cache": negative_cache.stats(),
+        "providers": {
+            "details": provider_details(),
+            "health": build_providers_health_payload(include_details=True),
+        },
+        "proxies": {
+            "pool_size": pm.size(),
+            "items": pm.list_full(),
+        },
+        "config": get_user_config().to_dict(),
+        "index": get_provider_index().get_stats(),
+        "recent_logs": get_recent_logs(),
+        "timestamp": _now(),
+    }
+
+
+@router.get("/admin/cache", tags=["Admin"], summary="Admin cache & Redis statistics", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 def route_cache_stats(request: Request):
-    """Cache statistics (redacted summary for public callers; full details for admins)."""
+    """Cache & Redis statistics (admin only)."""
+    if not _admin_ok(request):
+        return _unauthorized("Unauthorized — admin Bearer token required")
     try:
-        stats = build_cache_stats_payload(include_details=is_admin_request(request, record_failure=False))
-        return {"status": "success", **stats}
+        stats = build_cache_stats_payload(include_details=True)
+        return {"status": "success", "redis": check_redis_status(), **stats}
     except Exception as exc:
         logger.error("Cache stats error: %s", exc)
         return JSONResponse(
@@ -126,11 +176,11 @@ def route_cache_stats(request: Request):
         )
 
 
-@router.post("/cache/clear", tags=["Admin"], summary="Clear all caches", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+@router.delete("/admin/cache", tags=["Admin"], summary="Clear all caches", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 def route_clear_cache(request: Request):
-    """Clear all cached data (admin only)."""
+    """Clear all caches (admin only)."""
     if not _admin_ok(request):
-        return _unauthorized()
+        return _unauthorized("Unauthorized — admin Bearer token required")
     try:
         result = clear_cache()
         logger.info("Cache cleared")
@@ -146,7 +196,7 @@ def route_clear_cache(request: Request):
 # ── Proxy pool ──────────────────────────────────────────────────────────────
 
 @router.post(
-    "/v2/proxy/set",
+    "/proxy/set",
     tags=["Admin"],
     summary="Add a proxy to the pool",
     dependencies=[Depends(rate_limit), *ADMIN_AUTH],
@@ -169,13 +219,12 @@ async def proxy_set(request: Request):
 
 # DELETE is the documented verb; POST stays as a hidden alias for old clients.
 @router.delete(
-    "/v2/proxy/remove",
+    "/proxy/remove",
     tags=["Admin"],
     summary="Remove a proxy from the pool",
     dependencies=[Depends(rate_limit), *ADMIN_AUTH],
     openapi_extra=PROXY_BODY_DOC,
 )
-@router.post("/v2/proxy/remove", include_in_schema=False, dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 async def proxy_remove(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
@@ -191,7 +240,7 @@ async def proxy_remove(request: Request):
     }
 
 
-@router.get("/v2/proxy/list", tags=["Admin"], summary="List proxies (masked)", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+@router.get("/proxy/list", tags=["Admin"], summary="List proxies (masked)", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 def proxy_list(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
@@ -202,7 +251,7 @@ def proxy_list(request: Request):
     }
 
 
-@router.post("/v2/proxy/clear", tags=["Admin"], summary="Remove every proxy", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+@router.post("/proxy/clear", tags=["Admin"], summary="Remove every proxy", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 def proxy_clear(request: Request):
     if not _admin_ok(request):
         return _unauthorized("Unauthorized — admin key required")
@@ -210,24 +259,12 @@ def proxy_clear(request: Request):
     return {"status": "success", "message": f"{count} proxies removed", "pool_size": 0}
 
 
-# ── Config management ──────────────────────────────────────────────────────
+# ── Config reload (admin-only) ─────────────────────────────────────────────
 
-@router.get("/config/status", tags=["Admin"], summary="Active .lyrica.config values", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
-def config_status(request: Request):
-    if not _admin_ok(request):
-        return _unauthorized("Unauthorized — admin key required")
-    try:
-        cfg = get_user_config()
-        return {"status": "success", "config": cfg.to_dict(), "timestamp": _now()}
-    except Exception as exc:
-        logger.error("Config status error: %s", exc)
-        return JSONResponse({"status": "error", "error": {"message": "Failed to load config", **_error_details(exc)}}, status_code=500)
-
-
-@router.post("/config/reload", tags=["Admin"], summary="Reload .lyrica.config", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+@router.post("/reload", tags=["Admin"], summary="Reload .lyrica.config", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
 def config_reload(request: Request):
     if not _admin_ok(request):
-        return _unauthorized("Unauthorized — admin key required")
+        return _unauthorized("Unauthorized — admin Bearer token required")
     try:
         cfg = reload_user_config()
         return {"status": "success", "message": "Config reloaded", "config": cfg.to_dict(), "timestamp": _now()}
@@ -249,22 +286,6 @@ async def _json_body(request: Request) -> dict:
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
-
-
-# ── Legacy /admin/cache/* aliases (same behaviour as the Flask app) ─────────
-
-@router.get("/admin/cache/stats", include_in_schema=False, dependencies=[Depends(rate_limit)])
-def admin_cache_stats(request: Request):
-    if not _admin_ok(request):
-        return JSONResponse({"error": "unauthorized"}, status_code=403)
-    return build_cache_stats_payload(include_details=True)
-
-
-@router.post("/admin/cache/clear", include_in_schema=False, dependencies=[Depends(rate_limit)])
-def admin_cache_clear(request: Request):
-    if not _admin_ok(request):
-        return JSONResponse({"error": "unauthorized"}, status_code=403)
-    return {"status": "cache cleared", "details": clear_cache()}
 
 
 # ── Provider health & admin controls ───────────────────────────────────────
@@ -352,14 +373,14 @@ function askKey(force){let k=sessionStorage.getItem(K);if(!k||force){k=prompt('E
 async function api(path,method='GET'){const k=askKey(false);const r=await fetch(path,{method,headers:{'Authorization':'Bearer '+k}});if(r.status===401||r.status===403){sessionStorage.removeItem(K);throw new Error('Unauthorized');}return r.json();}
 async function act(p,a){await api(`/admin/providers/${encodeURIComponent(p)}/${encodeURIComponent(a)}`,'POST');refresh();}
 async function refresh(){try{
-  const d=await api('/admin/status.json');
-  document.getElementById('meta').textContent=`v${d.version} | profile=${d.profile.name} | uptime=${d.uptime_s}s | redis=${d.redis}`;
+  const d=await api('/admin');
+  document.getElementById('meta').textContent=`v${d.version} | profile=${d.profile.name} | uptime=${d.uptime_s}s | redis=${d.redis.status}`;
   const c=d.cache,idx=d.index;
   document.getElementById('cards').innerHTML=`
     <div class="card"><b>L1 Cache</b><div>${(c.l1_bytes/1048576).toFixed(2)} / ${(c.l1_max_bytes/1048576).toFixed(0)} MB</div><div style="color:var(--muted)">entries=${Number(c.l1_entries)||0} evictions=${Number(c.l1_evictions)||0}</div></div>
     <div class="card"><b>Provider Index</b><div>${esc(idx.mode)} (${Number(idx.total_rows)||0} rows)</div><div style="color:var(--muted)">tracked=${Object.keys(idx.providers||{}).length} providers</div></div>
     <div class="card"><b>Profile</b><div>${esc(d.profile.name)} (${esc(d.profile.reason)})</div><div style="color:var(--muted)">conc=${Number(d.profile.lookup_concurrency)||0} workers=${Number(d.profile.workers)||0}</div></div>`;
-  const rows=Object.entries(d.providers||{}).map(([n,p])=>{
+  const rows=Object.entries((d.providers&&d.providers.health)||{}).map(([n,p])=>{
     const hold=p.hold_until>0?` (${Math.max(0,Math.round(p.hold_until-Date.now()/1000))}s)`:'';
     const en=esc(n),es=esc(p.state),ea=p.disabled?'enable':'disable';
     return `<tr><td><b>${en}</b></td><td class="s-${es}">${es}${esc(hold)}</td><td>${Number(p.weight)||0}</td><td>${Number(p.headroom)||0}</td><td>${Number(p.p50_ms)||0} / ${Number(p.p95_ms)||0} ms</td><td>${Number(p.strikes)||0}</td><td style="color:var(--muted)">${esc(p.last_error||'-')}</td><td><button onclick="act(this.dataset.p,'hold')" data-p="${en}">Hold</button><button onclick="act(this.dataset.p,'release')" data-p="${en}">Release</button><button onclick="act(this.dataset.p,'${ea}')" data-p="${en}">${p.disabled?'Enable':'Disable'}</button></td></tr>`;
@@ -376,36 +397,6 @@ refresh();setInterval(refresh,5000);
 @router.get("/admin/status", include_in_schema=False)
 def admin_status_page():
     return HTMLResponse(_STATUS_HTML)
-
-
-@router.get("/admin/status.json", tags=["Admin"], summary="Admin status JSON snapshot", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
-def admin_status_json(request: Request):
-    if not _admin_ok(request):
-        return _unauthorized("Unauthorized — admin key required")
-    from src import __version__
-    from src.core.profiles import resolve_profile
-    from src.core.provider_index import get_provider_index
-    from src.logger import get_recent_logs
-
-    prof = resolve_profile()
-    return {
-        "status": "success",
-        "version": __version__,
-        "uptime_s": int(time.time() - _START_TIME),
-        "redis": check_redis_status(),
-        "profile": {
-            "name": prof.name,
-            "reason": prof.reason,
-            "workers": prof.workers,
-            "l1_max_mb": prof.l1_max_mb,
-            "lookup_concurrency": prof.lookup_concurrency,
-        },
-        "cache": build_cache_stats_payload(include_details=True),
-        "index": get_provider_index().get_stats(),
-        "providers": build_providers_health_payload(include_details=True),
-        "recent_logs": get_recent_logs(),
-        "timestamp": _now(),
-    }
 
 
 @router.get("/admin/doctor", tags=["Admin"], summary="Run self-diagnostic checks", dependencies=[Depends(rate_limit), *ADMIN_AUTH])

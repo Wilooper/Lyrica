@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 
-from src.core.ttml import parse_ttml
+from src.core.ttml import parse_ttml, ttml_sync_level
 from .base_fetcher import (
     BaseFetcher,
     ProviderAuthError,
@@ -34,7 +34,7 @@ _LYRICS_URL = "https://api.betterlyrics.org/getLyrics"
 
 class BetterLyricsFetcher(BaseFetcher):
     source_name = "better_lyrics"
-    tiers = ('word', 'line', 'plain')
+    tiers = ('syllable', 'word', 'line', 'plain')
     not_found_is_404 = True
 
     def __init__(self, timeout: float = 15.0):
@@ -87,6 +87,7 @@ class BetterLyricsFetcher(BaseFetcher):
         if not lyrics_text:
             return None
 
+        verified_ttml = bool(timed and plain and len(timed) >= 3 and len(plain.strip()) >= 50)
         return build_result(
             source="better_lyrics",
             artist=artist,
@@ -95,8 +96,8 @@ class BetterLyricsFetcher(BaseFetcher):
             has_timestamps=bool(timed),
             timed_lyrics=timed,
             song_id=data.get("songId"),
-            sync_level="word" if (timed and any(t.get("words") for t in timed)) else ("line" if timed else None),
+            sync_level=ttml_sync_level(timed),
             strategy="candidate_network",
-            metadata_echoed=True,
-            unverified_metadata=True,
+            metadata_echoed=not verified_ttml,
+            unverified_metadata=not verified_ttml,
         )

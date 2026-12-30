@@ -63,7 +63,7 @@ def test_s4_s9_init_yes_and_check(tmp_path, monkeypatch):
 
 def test_s6_admin_endpoints_protected_and_redact(client):
     with patch("src.lyrics_core.ADMIN_KEY", "test-secret-key"):
-        for path in ("/admin/status.json", "/admin/doctor", "/admin/index/stats", "/admin/providers"):
+        for path in ("/admin", "/admin/doctor", "/admin/index/stats", "/admin/providers"):
             r = client.get(path)
             assert r.status_code in (401, 403), f"{path} should reject missing key"
             r_ok = client.get(path, headers={"Authorization": "Bearer test-secret-key"})

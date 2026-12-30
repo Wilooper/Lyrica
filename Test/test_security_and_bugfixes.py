@@ -118,10 +118,10 @@ def test_rate_limiter_ignores_untrusted_xff_and_bounds_key(client):
     try:
         huge_xff = "1.2.3.4, " + ("x" * 8000)
         for i in range(deps._LIMIT):
-            r = client.get("/v2/capabilities", headers={"X-Forwarded-For": f"10.0.0.{i}, {huge_xff}"})
+            r = client.get("/health", headers={"X-Forwarded-For": f"10.0.0.{i}, {huge_xff}"})
             assert r.status_code == 200
         # Same client must now be rate-limited even with a rotated X-Forwarded-For
-        r = client.get("/v2/capabilities", headers={"X-Forwarded-For": "203.0.113.99"})
+        r = client.get("/health", headers={"X-Forwarded-For": "203.0.113.99"})
         assert r.status_code == 429
         assert all(len(k) <= 64 for k in deps._buckets)
     finally:
@@ -138,14 +138,14 @@ def test_admin_lockout_and_no_query_key(client):
     try:
         with patch("src.lyrics_core.ADMIN_KEY", "super-secret-key"):
             # ?key= in URL must NOT authenticate
-            r_qs = client.get("/config/status?key=super-secret-key")
+            r_qs = client.get("/admin?key=super-secret-key")
             assert r_qs.status_code == 403
 
             # Remaining failed attempts trigger lockout (429)
             for _ in range(admin_api._ADMIN_MAX_FAILURES - 1):
-                r = client.get("/config/status", headers={"X-ADMIN-KEY": "wrong"})
+                r = client.get("/admin", headers={"Authorization": "Bearer wrong"})
                 assert r.status_code in (403, 429)
-            r_locked = client.get("/config/status", headers={"X-ADMIN-KEY": "wrong"})
+            r_locked = client.get("/admin", headers={"Authorization": "Bearer wrong"})
             assert r_locked.status_code == 429
     finally:
         admin_api._admin_failures.clear()
@@ -187,7 +187,7 @@ def test_lang_allowlist(client):
 def test_config_status_requires_admin_and_masks_proxies(client):
     from src.user_config import UserConfig
 
-    assert client.get("/config/status").status_code == 403
+    assert client.get("/admin").status_code == 403
     cfg = UserConfig(config_path="/etc/secret/.lyrica.config", proxies=["http://user:pass@proxy.local:8080"])
     d = cfg.to_dict()
     assert d["config_path"] is None
@@ -221,12 +221,13 @@ def test_jiosaavn_routes_return_410_gone(client):
 
 
 def test_readiness_is_async(client):
-    from src.api.meta import readiness
+    from src.api.meta import health
 
-    assert inspect.iscoroutinefunction(readiness)
-    r = client.get("/health/ready")
+    assert inspect.iscoroutinefunction(health)
+    r = client.get("/health")
     assert r.status_code == 200
-    assert r.json()["status"] == "ready"
+    assert r.json()["status"] == "healthy"
+    assert "redis" not in r.json()
 
 
 def test_parse_lrc_size_cap():

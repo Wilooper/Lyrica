@@ -41,6 +41,28 @@ class LyricsOvhProvider:
         return text or None
 
     async def search(self, query: Query, http: Http) -> list[Candidate]:
+        resp = await http.get(
+            _SUGGEST_URL.format(query=quote(f"{query.song} {query.artist}", safe="")),
+            allow_404=True,
+        )
+        if resp.status_code != 404:
+            try:
+                items = resp.json().get("data") or []
+            except Exception as exc:
+                raise ProviderBadResponse(f"lyrics.ovh suggest invalid JSON: {exc}") from exc
+
+            out: list[Candidate] = []
+            for item in items[:3]:
+                title = item.get("title") or item.get("title_short") or ""
+                art = (item.get("artist") or {}).get("name") if isinstance(item.get("artist"), dict) else ""
+                if not title or not art:
+                    continue
+                dur_s = item.get("duration")
+                dur_ms = int(dur_s * 1000) if isinstance(dur_s, (int, float)) and dur_s > 0 else None
+                out.append(Candidate(id=f"{art}:{title}", title=str(title), artists=(str(art),), duration_ms=dur_ms))
+            if out:
+                return out
+
         # Direct lookup carries no source metadata -> mark unverified_metadata=True
         text = await self._direct_lyrics(query.artist, query.song, http)
         if text:
@@ -53,26 +75,7 @@ class LyricsOvhProvider:
                     lyrics=RawLyrics(text=text, tier="plain"),
                 )
             ]
-
-        resp = await http.get(
-            _SUGGEST_URL.format(query=quote(f"{query.song} {query.artist}", safe="")),
-            allow_404=True,
-        )
-        if resp.status_code == 404:
-            return []
-        try:
-            items = resp.json().get("data") or []
-        except Exception as exc:
-            raise ProviderBadResponse(f"lyrics.ovh suggest invalid JSON: {exc}") from exc
-
-        out: list[Candidate] = []
-        for item in items[:3]:
-            title = item.get("title") or item.get("title_short") or ""
-            art = (item.get("artist") or {}).get("name") if isinstance(item.get("artist"), dict) else ""
-            if not title or not art:
-                continue
-            out.append(Candidate(id=f"{art}:{title}", title=str(title), artists=(str(art),)))
-        return out
+        return []
 
     async def get_lyrics(
         self, candidate: Candidate, tier: str, http: Http

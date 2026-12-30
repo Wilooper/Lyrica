@@ -20,7 +20,6 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src import __version__
-from src.api import legacy as legacy_api
 from src.api import admin as admin_api
 from src.api import catalog as catalog_api
 from src.api import home as home_api
@@ -134,10 +133,11 @@ def create_app() -> FastAPI:
         title="Lyrica",
         version=__version__,
         description=(
-            "Lyrics aggregator API. `GET /v2/lyrics` returns plain, line, word or "
+            "Lyrics aggregator API. `GET /lyrics` returns plain, line, word or "
             "syllable synced lyrics from many providers; "
-            "`GET /v2/capabilities` shows which providers support which tier "
-            "(S=syllable, W=word, L=line, P=plain)."
+            "`GET /health` reports system health and provider capabilities; "
+            "`GET /cache` reports public cached request count.\n\n"
+            "Admin endpoints accept `Authorization: Bearer <key>`."
         ),
         openapi_tags=TAGS_METADATA,
         generate_unique_id_function=unique_operation_id,
@@ -179,6 +179,20 @@ def create_app() -> FastAPI:
         import uuid
 
         path_norm = request.url.path.rstrip("/") or "/"
+        if path_norm in ("/docs", "/redoc", "/openapi.json"):
+            if os.getenv("LYRICA_ENV", "").strip().lower() == "production":
+                from src.api.admin import is_admin_request
+                if not is_admin_request(request, record_failure=True):
+                    return JSONResponse(
+                        {
+                            "status": "error",
+                            "error": {
+                                "message": "Unauthorized — admin Bearer token required",
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                            },
+                        },
+                        status_code=403,
+                    )
         if path_norm in ("/lyrics", "/v2/lyrics"):
             if "key" in request.query_params:
                 return JSONResponse(
@@ -187,7 +201,7 @@ def create_app() -> FastAPI:
                         "error": {
                             "message": (
                                 "Query parameter 'key' is not accepted for security reasons. "
-                                "Send admin keys via Authorization: Bearer <key> or X-ADMIN-KEY headers."
+                                "Send admin keys via Authorization: Bearer <key>."
                             ),
                             "timestamp": datetime.now(timezone.utc).isoformat(),
                         },
@@ -258,7 +272,6 @@ def create_app() -> FastAPI:
 
     app.include_router(meta_api.router)
     app.include_router(lyrics_api.router)
-    app.include_router(legacy_api.router)
     app.include_router(misc_api.router)
     app.include_router(admin_api.router)
     app.include_router(catalog_api.router)

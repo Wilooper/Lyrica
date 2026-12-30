@@ -49,7 +49,9 @@ class PetitLyricsFetcher(BaseFetcher):
             out.append({"id": lid, "title": html.unescape(_TAG_RE.sub("", title_html)).strip()})
             if len(out) >= _MAX_RESULTS:
                 break
-        if not out and looks_like_html_garbage(resp.text):
+        low_head = resp.text[:2048].lower()
+        is_petit_search = "petitlyrics" in low_head or "search_lyrics" in low_head
+        if not out and not is_petit_search and looks_like_html_garbage(resp.text):
             raise ProviderBadResponse("PetitLyrics returned HTML error page instead of search results")
         if not out and resp.text.strip().startswith("{"):
             raise ProviderBadResponse("PetitLyrics returned unexpected JSON instead of search HTML")
