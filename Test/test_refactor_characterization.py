@@ -62,7 +62,12 @@ def _sample_plain(source: str, artist: str, song: str) -> dict:
 
 @pytest.fixture()
 def isolated(tmp_path, monkeypatch):
+    async def _no_async_redis():
+        return None
+
     monkeypatch.setattr(cache, "CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "get_redis_client", lambda: None)
+    monkeypatch.setattr(cache, "get_async_redis_client", _no_async_redis)
     monkeypatch.setattr(providers, "_ensure_disk_loaded", lambda: None)
     monkeypatch.setattr(providers, "load_provider_state_redis", lambda name: None)
     monkeypatch.setattr(providers, "save_provider_state_redis", lambda *a, **k: None)

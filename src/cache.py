@@ -296,7 +296,14 @@ def get_redis_client():
             _REDIS_CLIENT = None
             _REDIS_NEXT_RETRY_AT = now + _REDIS_RETRY_BACKOFF
             _REDIS_RETRY_BACKOFF = min(60.0, _REDIS_RETRY_BACKOFF * 2.0)
-            logger.warning(f"Redis cache initialization failed, falling back to disk/memory cache (retrying later): {e}")
+            tls_hint = ""
+            if target_url.startswith("redis://") and (
+                "upstash.io" in target_url.lower() or "closed by server" in str(e).lower()
+            ):
+                tls_hint = " (Hint: Upstash and TLS-only Redis servers require 'rediss://' instead of 'redis://')"
+            logger.warning(
+                f"Redis cache initialization failed, falling back to disk/memory cache (retrying later): {e}{tls_hint}"
+            )
 
         return _REDIS_CLIENT
 
@@ -1030,6 +1037,22 @@ def clear_cache():
     }
 
 
+_REDIS_LYRICS_COUNT_CACHE: tuple[float, int] = (0.0, 0)
+_REDIS_LYRICS_COUNT_TTL = 10.0
+
+
+def _count_redis_lyrics_keys(redis_cli) -> int:
+    """Count only cached lyrics keys in Redis (excluding prov/lb/neg metadata), cached briefly."""
+    global _REDIS_LYRICS_COUNT_CACHE
+    now = time()
+    ts, cached = _REDIS_LYRICS_COUNT_CACHE
+    if now - ts < _REDIS_LYRICS_COUNT_TTL:
+        return cached
+    count = sum(1 for _ in _scan_redis_keys(redis_cli, f"{_REDIS_KEY_PREFIX}*"))
+    _REDIS_LYRICS_COUNT_CACHE = (now, count)
+    return count
+
+
 def cache_stats() -> Dict[str, Any]:
     """Return comprehensive multi-tier cache statistics."""
     try:
@@ -1037,18 +1060,19 @@ def cache_stats() -> Dict[str, Any]:
     except OSError:
         disk_files = []
 
-    redis_info: dict[str, Any] = {"connected": False, "keys": 0}
+    redis_info: dict[str, Any] = {"connected": False, "keys": 0, "lyrics_keys": 0}
     redis_cli = get_redis_client()
     if redis_cli is not None:
         try:
-            # DBSIZE is O(1). Scanning the whole keyspace (or KEYS) from a
-            # public stats endpoint is an avoidable DoS amplifier.
+            # DBSIZE is O(1) for total Redis keys (admin diagnostics).
             dbsize = getattr(redis_cli, "dbsize", None)
             if dbsize is not None:
                 keys_count = int(dbsize())
             else:  # very old / fake clients
                 keys_count = sum(1 for _ in _scan_redis_keys(redis_cli, f"{_REDIS_KEY_PREFIX}*"))
-            redis_info = {"connected": True, "keys": keys_count}
+            # Count only cached lyrics keys for public /cache (excludes lyrica:prov/lb/neg).
+            lyrics_keys = _count_redis_lyrics_keys(redis_cli)
+            redis_info = {"connected": True, "keys": keys_count, "lyrics_keys": lyrics_keys}
         except Exception as e:
             logger.debug("Redis cache_stats failed: %s", e)
             redis_info = {"connected": False, "error": "unavailable"}

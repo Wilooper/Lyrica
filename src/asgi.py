@@ -278,10 +278,10 @@ def create_app() -> FastAPI:
     app.include_router(home_api.router)
 
     try:
-        from src.user_config import get_user_config
+        from src.user_config import load_user_config
         from src.fetch_controller import _SOURCE_BY_ID
 
-        cfg = get_user_config()
+        cfg = load_user_config()
         known = set(_SOURCE_BY_ID.values())
         for p in set(cfg.provider_hold_seconds) | set(cfg.provider_weights):
             if p not in known:

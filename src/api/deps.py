@@ -28,6 +28,7 @@ _WINDOW = int(os.getenv("LYRICA_RATELIMIT_WINDOW", "60"))
 _MAX_BUCKETS = max(100, int(os.getenv("LYRICA_RATELIMIT_MAX_BUCKETS", "10000")))
 _MAX_KEY_LEN = 64
 _ENABLED = os.getenv("LYRICA_RATELIMIT_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+_USE_REDIS_RATELIMIT = os.getenv("LYRICA_RATELIMIT_REDIS", "false").strip().lower() in ("1", "true", "yes", "on")
 
 _buckets: dict[str, deque] = {}
 _lock = threading.Lock()
@@ -151,11 +152,13 @@ async def rate_limit(request: Request, response: Response) -> None:
     if not _ENABLED:
         return
     key = _client_key(request)
+    path = request.url.path or ""
+    eff_limit = max(_LIMIT, 120) if path.startswith(("/admin", "/reload", "/proxy/")) else _LIMIT
     now = time.time()
 
-    redis_cli = _get_redis_client()
+    redis_cli = _get_redis_client() if _USE_REDIS_RATELIMIT else None
     if redis_cli is not None:
-        res = await asyncio.to_thread(_check_redis_limit, redis_cli, key, now, _WINDOW, _LIMIT)
+        res = await asyncio.to_thread(_check_redis_limit, redis_cli, key, now, _WINDOW, eff_limit)
         if res is not None:
             allowed, remaining, reset, retry = res
             if not allowed:
@@ -163,13 +166,13 @@ async def rate_limit(request: Request, response: Response) -> None:
                     status_code=429,
                     headers={
                         "Retry-After": str(retry),
-                        "X-RateLimit-Limit": str(_LIMIT),
+                        "X-RateLimit-Limit": str(eff_limit),
                         "X-RateLimit-Remaining": "0",
                         "X-RateLimit-Reset": str(reset),
                     },
                     detail={"message": f"Rate limit exceeded. Please wait {retry} seconds before retrying."},
                 )
-            response.headers["X-RateLimit-Limit"] = str(_LIMIT)
+            response.headers["X-RateLimit-Limit"] = str(eff_limit)
             response.headers["X-RateLimit-Remaining"] = str(remaining)
             response.headers["X-RateLimit-Reset"] = str(reset)
             return
@@ -185,20 +188,20 @@ async def rate_limit(request: Request, response: Response) -> None:
         while dq and dq[0] <= cutoff:
             dq.popleft()
         reset = int(dq[0] + _WINDOW) if dq else int(now + _WINDOW)
-        if len(dq) >= _LIMIT:
+        if len(dq) >= eff_limit:
             retry = max(1, int(dq[0] + _WINDOW - now))
             raise HTTPException(
                 status_code=429,
                 headers={
                     "Retry-After": str(retry),
-                    "X-RateLimit-Limit": str(_LIMIT),
+                    "X-RateLimit-Limit": str(eff_limit),
                     "X-RateLimit-Remaining": "0",
                     "X-RateLimit-Reset": str(reset),
                 },
                 detail={"message": f"Rate limit exceeded. Please wait {retry} seconds before retrying."},
             )
         dq.append(now)
-        remaining = _LIMIT - len(dq)
-    response.headers["X-RateLimit-Limit"] = str(_LIMIT)
+        remaining = eff_limit - len(dq)
+    response.headers["X-RateLimit-Limit"] = str(eff_limit)
     response.headers["X-RateLimit-Remaining"] = str(remaining)
     response.headers["X-RateLimit-Reset"] = str(reset)

@@ -60,15 +60,17 @@ def _prune_admin_tracking_locked(now: float) -> None:
 
 
 def is_admin_request(request: Request, *, record_failure: bool = True) -> bool:
-    """Return True if the request carries a valid admin key (Bearer or X-ADMIN-KEY).
+    """Return True if the request carries a valid ``Authorization: Bearer`` admin key.
 
-    When ``record_failure=False`` (for dual public/admin endpoints such as
-    ``/v2/health`` and ``/cache/stats``), missing/invalid credentials simply
-    return ``False`` without incrementing brute-force lockout counters.
+    Missing headers return ``False`` without incrementing brute-force lockout
+    counters so accidental unauthenticated hits cannot lock out an operator.
+    Only supplied invalid tokens count toward the lockout threshold.
     """
     supplied = _supplied_key(request)
     if not record_failure:
         return bool(supplied) and _admin_key_ok(supplied)
+    if supplied is None:
+        return False
 
     client = _client_key(request)
     now = time.time()

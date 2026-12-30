@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import weakref
 from datetime import datetime, timezone
 
@@ -301,8 +302,6 @@ async def v2_lyrics(
     ] = None,
     config: Annotated[Flag, Query(description="Inherit unset options from the server's `.lyrica.config`.")] = None,
     timestamps: Annotated[Flag, Query(description="Legacy v1 flag: line sync. Ignored when `tier` is set.")] = None,
-    word: Annotated[Flag, Query(description="Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set.")] = None,
-    syllabus: Annotated[Flag, Query(description="Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set.")] = None,
 ):
     """Lyrics in the lean v2 format (also served at the legacy `/lyrics` and `/lyrics/`).
 
@@ -325,13 +324,15 @@ async def v2_lyrics(
         )
     if not artist or not song:
         return JSONResponse({"err": "missing_artist_or_song"}, status_code=400)
+    # Fast-reject obvious HTML/script tags and path traversal instead of stalling upstream providers.
+    for val in (raw_artist, raw_song):
+        if "../" in val or "..\\" in val or re.search(r"<\s*/?\s*[a-zA-Z]", val):
+            return JSONResponse({"err": "invalid_input"}, status_code=400)
 
-    # Precedence: explicit tier > legacy v1 flags > .lyrica.config > "line".
+    # Precedence: explicit tier > legacy timestamps flag > .lyrica.config > "line".
     tier_raw: str | None = tier
-    if tier_raw is None and any(flag is not None for flag in (timestamps, word, syllabus)):
-        legacy_word, legacy_syllabus = _as_bool(word), _as_bool(syllabus)
-        legacy_ts = _as_bool(timestamps) if timestamps is not None else (legacy_word or legacy_syllabus)
-        tier_raw = requested_tier(legacy_ts, legacy_word, legacy_syllabus)
+    if tier_raw is None and timestamps is not None:
+        tier_raw = requested_tier(_as_bool(timestamps), False, False)
     if tier_raw is None and cfg is not None:
         tier_raw = _tier_from_config(cfg)
     resolved_tier = normalize_tier(tier_raw if tier_raw is not None else "line")
@@ -373,7 +374,26 @@ async def v2_lyrics(
         )
     fast_mode = _flag(fast, cfg, "default_fast")
     do_pass = _as_bool(pass_param)
-    sequence_value = _clean_sequence(_sanitize_text(sequence or "", 120))
+    raw_sequence = _sanitize_text(sequence or "", 120)
+    sequence_value = _clean_sequence(raw_sequence)
+    if do_pass and raw_sequence.strip():
+        from src.fetch_controller import _SOURCE_BY_ID
+        from src.sources import ALL_FETCHERS
+
+        matched = False
+        for part in raw_sequence.split(","):
+            tok = part.strip()
+            if not tok:
+                continue
+            try:
+                name = _SOURCE_BY_ID[int(tok)]
+            except (ValueError, KeyError):
+                name = tok.lower()
+            if name in ALL_FETCHERS:
+                matched = True
+                break
+        if not matched:
+            return JSONResponse({"err": "bad_sequence"}, status_code=400)
 
     want_ts = tier_name != "plain"
     word_level = tier_name in ("word", "syllable")

@@ -217,7 +217,7 @@ def _load_from_path(path: Path) -> UserConfig:
 		cfg.fast_max_parallel = max(1, _parse_int(prov.get("fast_max_parallel"), cfg.fast_max_parallel))
 		cfg.slow_start = _parse_bool(prov.get("slow_start"), cfg.slow_start)
 		for key, val in prov.items():
-			if key.endswith("_hold_seconds") and key != "hold_seconds":
+			if key.endswith("_hold_seconds") and key not in ("hold_seconds", "max_hold_seconds"):
 				pname = key[: -len("_hold_seconds")].strip().lower()
 				cfg.provider_hold_seconds[pname] = max(1, _parse_int(val, cfg.hold_seconds))
 			elif key.endswith("_weight"):

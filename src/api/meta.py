@@ -147,7 +147,7 @@ def _compute_health_status(details: dict) -> tuple[str, int]:
     return "healthy", active
 
 
-@router.get("/health", tags=["Meta"], summary="System health and provider capabilities", dependencies=[Depends(rate_limit)])
+@router.api_route("/health", methods=["GET", "HEAD"], tags=["Meta"], summary="System health and provider capabilities", dependencies=[Depends(rate_limit)])
 async def health():
     """Public health & capabilities check (healthy | unhealthy | critical).
 
@@ -179,7 +179,11 @@ async def public_cache():
         cs = await asyncio.to_thread(cache_stats)
         l1 = int(cs.get("l1_entries") or 0)
         disk = int(cs.get("disk_l3_files") or 0)
-        redis_keys = int((cs.get("redis_l2") or {}).get("keys") or 0)
+        redis_l2 = cs.get("redis_l2") or {}
+        if "lyrics_keys" in redis_l2:
+            redis_keys = int(redis_l2.get("lyrics_keys") or 0)
+        else:
+            redis_keys = int(redis_l2.get("keys") or 0)
         total = max(l1, disk, redis_keys)
     except Exception:
         total = 0

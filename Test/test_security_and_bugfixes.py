@@ -137,12 +137,12 @@ def test_admin_lockout_and_no_query_key(client):
     admin_api._admin_lockouts.clear()
     try:
         with patch("src.lyrics_core.ADMIN_KEY", "super-secret-key"):
-            # ?key= in URL must NOT authenticate
+            # ?key= in URL must NOT authenticate (missing Bearer header doesn't count as lockout strike)
             r_qs = client.get("/admin?key=super-secret-key")
             assert r_qs.status_code == 403
 
-            # Remaining failed attempts trigger lockout (429)
-            for _ in range(admin_api._ADMIN_MAX_FAILURES - 1):
+            # Failed Bearer token attempts trigger lockout (429)
+            for _ in range(admin_api._ADMIN_MAX_FAILURES):
                 r = client.get("/admin", headers={"Authorization": "Bearer wrong"})
                 assert r.status_code in (403, 429)
             r_locked = client.get("/admin", headers={"Authorization": "Bearer wrong"})

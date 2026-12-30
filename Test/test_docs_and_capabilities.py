@@ -127,11 +127,10 @@ def test_bad_tier_is_400_and_tier_is_case_insensitive(client, monkeypatch):
     "query, timestamps, word_level, syllabus",
     [
         ("timestamps=true", True, False, False),
-        ("timestamps=true&word=true", True, True, False),
-        ("word=true", True, True, False),
-        ("syllabus=true", True, True, True),
         ("timestamps=false", False, False, False),
-        ("timestamps=true&word=true&tier=plain", False, False, False),  # tier wins
+        ("timestamps=true&tier=plain", False, False, False),  # tier wins
+        ("word=true", True, False, False),  # removed legacy flag is ignored (defaults to line)
+        ("syllabus=true", True, False, False),  # removed legacy flag is ignored (defaults to line)
     ],
 )
 def test_legacy_flags_map_to_tier(client, monkeypatch, query, timestamps, word_level, syllabus):
@@ -144,6 +143,13 @@ def test_legacy_flags_map_to_tier(client, monkeypatch, query, timestamps, word_l
     monkeypatch.setattr(lyrics_api, "_get_raw_lyrics_async", spy)
     client.get(f"/v2/lyrics?artist=A&song=B&{query}")
     assert (seen["timestamps"], seen["word_level"], seen["syllabus"]) == (timestamps, word_level, syllabus)
+
+
+def test_removed_word_and_syllabus_params_not_in_openapi(client):
+    schema = client.get("/openapi.json").json()
+    params = {p["name"] for p in schema["paths"]["/lyrics"]["get"].get("parameters", [])}
+    assert "word" not in params
+    assert "syllabus" not in params
 
 
 def test_sequence_is_forwarded(client, monkeypatch):

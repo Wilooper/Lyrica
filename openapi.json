@@ -372,50 +372,6 @@
               "title": "Timestamps"
             },
             "description": "Legacy v1 flag: line sync. Ignored when `tier` is set."
-          },
-          {
-            "name": "word",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "true",
-                    "false"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set.",
-              "title": "Word"
-            },
-            "description": "Legacy v1 flag: word sync (implies `timestamps`). Ignored when `tier` is set."
-          },
-          {
-            "name": "syllabus",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "true",
-                    "false"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set.",
-              "title": "Syllabus"
-            },
-            "description": "Legacy v1 flag: syllable sync (implies `timestamps`). Ignored when `tier` is set."
           }
         ],
         "responses": {
