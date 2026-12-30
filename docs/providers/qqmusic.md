@@ -1,6 +1,6 @@
 # Chinese Sources
 
-Lyrica includes four Chinese-catalog providers, all tagged with `regions = ("CN",)` and `scripts = ("han",)`. On Han (Chinese) queries they receive a `1.5×` SWRR ranking boost via `src/core/script_detect.py`; on Latin-only queries they stay at `1.0×`.
+Lyrica includes three Chinese-catalog providers, all tagged with `regions = ("CN",)` and `scripts = ("han",)`. On Han (Chinese) queries they receive a `1.5×` SWRR ranking boost via `src/core/script_detect.py`; on Latin-only queries they stay at `1.0×`.
 
 ## Summary
 
@@ -9,7 +9,6 @@ Lyrica includes four Chinese-catalog providers, all tagged with `regions = ("CN"
 | 15 | `qqmusic` | `src/sources/qqmusic_fetcher.py` | `LP` | `False` (`allow_404`) | `1` | No | `self.http_get`/`http_post` (LRC) |
 | 9 | `kugou` | `src/sources/kugou_fetcher.py` | `WLP` | `False` (`allow_404`) | `1` | No | `self.http_get` (base64 + XOR + zlib KRC) |
 | 16 | `kuwo` | `src/sources/kuwo_fetcher.py` | `LP` | `False` (`allow_404`) | `1` | No | `self.http_get` (JSON `lrclist`) |
-| 4 | `netease` | `src/sources/netease_fetcher.py` | `LP` | `False` | `1` | No | `syncedlyrics` executor (LRC) |
 
 ---
 
@@ -51,11 +50,6 @@ curl "http://localhost:7860/v2/lyrics?artist=Jay+Chou&song=Qing+Hua+Ci&sequence=
 
 ---
 
-## NetEase (`4`, `netease`)
+## Removed: NetEase (`4`, `netease`)
 
-- **Backend**: Calls `syncedlyrics.search(query, providers=["NetEase"])` inside `loop.run_in_executor(None, ...)` with `asyncio.wait_for(..., timeout=15.0)`.
-- **Parsing**: Uses `parse_lrc()` when `[` and `]` tags are present; otherwise returns plain text.
-- **Errors & caveats**:
-  - Timeouts raise `ProviderTimeout`; other exceptions raise `ProviderError` (without granular `429`/`401` status classification).
-  - If `syncedlyrics` is not installed (`ImportError`), logs an error and returns `None`.
-  - Runs outside `BaseFetcher`'s `httpx` pool and `proxy_policy`.
+The `netease` fetcher and its `syncedlyrics` dependency were removed from `src/sources/__init__.py` and `_SOURCE_BY_ID`.

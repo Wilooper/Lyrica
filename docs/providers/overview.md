@@ -1,6 +1,6 @@
 # Providers Overview
 
-Lyrica aggregates lyrics from **19 registered providers** defined in `src/sources/__init__.py` and assigned pinned numeric IDs in `_SOURCE_BY_ID` (`src/fetch_controller.py`). Every fetcher inherits from `BaseFetcher` (`src/sources/base_fetcher.py`).
+Lyrica aggregates lyrics from **16 registered providers** defined in `src/sources/__init__.py` and assigned pinned numeric IDs in `_SOURCE_BY_ID` (`src/fetch_controller.py`). Every fetcher inherits from `BaseFetcher` (`src/sources/base_fetcher.py`).
 
 ## Canonical Provider Registry (`_SOURCE_BY_ID`)
 
@@ -8,16 +8,13 @@ Numeric IDs are a stable public API contract for the `sequence` query parameter 
 
 | ID | Name | Tiers | `not_found_is_404` | `cost_per_fetch` | `fetch_by_id` | Regions | Scripts | Auth / Optional Dep |
 |---:|---|---|---:|---:|---|---|---|---|
-| 1 | `genius` | `P` | `false` | `1` | No | Global | — | Optional `GENIUS_TOKEN` (public fallback works without it) |
+| 1 | `genius` | `P` | `false` | `1` | No | Global | — | **Requires `GENIUS_TOKEN`** (skipped when unset) |
 | 2 | `lrclib` | `WLP` | `true` | `1` | Yes | Global | — | Keyless |
-| 4 | `netease` | `LP` | `false` | `1` | No | `CN` | `han` | Keyless (via `syncedlyrics`) |
-| 5 | `megalobiz` | `LP` | `false` | `1` | No | Global | — | Keyless (via `syncedlyrics`) |
-| 6 | `musixmatch` | `LP` | `false` | `1` | No | Global | — | **Requires `MUSIXMATCH_TOKEN`** (skipped when unset) |
 | 7 | `lrcmux` | `WLP` | `true` | `1` | No | Global | — | Keyless (`LRCMUX_API_URL`, default `https://api.lrcmux.dev`) |
 | 8 | `apple_music` | `SWL` | `false` | `1` | No | Global | — | **Requires `APPLE_MUSIC_DEVELOPER_TOKEN`** (or `DEVELOPER_TOKEN`) |
 | 9 | `kugou` | `WLP` | `false` | `1` | No | `CN` | `han` | Keyless |
 | 10 | `melon` | `P` | `false` | `1` | No | `KR` | `hangul` | Keyless (requires `selectolax`) |
-| 11 | `better_lyrics` | `WLP` | `true` | `1` | No | Global | — | Keyless |
+| 11 | `better_lyrics` | `SWLP` | `true` | `1` | No | Global | — | Keyless |
 | 12 | `lrc_red` | `WLP` | `true` | `2` | No | Global | — | Keyless |
 | 14 | `ytmusic` | `LP`* | `false` | `1` | No | Global | — | Keyless |
 | 15 | `qqmusic` | `LP` | `false` | `1` | No | `CN` | `han` | Keyless |
@@ -26,15 +23,19 @@ Numeric IDs are a stable public API contract for the `sequence` query parameter 
 | 18 | `vibe` | `LP` | `false` | `1` | No | `KR` | `hangul` | Keyless |
 | 19 | `lyricsovh` | `P` | `true` | `1` | No | Global | — | Keyless |
 | 20 | `genie` | `P` | `false` | `1` | No | `KR` | `hangul` | Keyless |
-| 21 | `unison` | `WLP` | `true` | `2` | Yes | Global | — | Keyless |
+| 21 | `unison` | `SWLP` | `true` | `2` | Yes | Global | — | Keyless |
 
 *Note: `ytmusic` declares `tiers = ('line', 'plain')` in `src/sources/ytmusic_fetcher.py`, but its current youtubei JSON extractor only returns plain text. See [YouTube Music](ytmusic.md).*
+
+### Removed Providers
+
+`netease` (ID `4`), `megalobiz` (ID `5`), and `musixmatch` (ID `6`) — along with the `syncedlyrics` dependency — were removed from `src/sources/__init__.py` and `_SOURCE_BY_ID`.
 
 ### Tier Codes
 
 | Code | Tier | Meaning |
 |---|---|---|
-| `S` | `syllable` | Per-syllable timing (currently only `apple_music`) |
+| `S` | `syllable` | Per-syllable timing (`apple_music`, `better_lyrics`, `unison`) |
 | `W` | `word` | Per-word timing |
 | `L` | `line` | Per-line LRC/TTML timestamps |
 | `P` | `plain` | Unsynced plain text lyrics |
@@ -83,10 +84,9 @@ The SQLite provider routing index (`src/core/provider_index.py`) caches `provide
 
 ## Token-Gated & Optional Providers
 
-- **`musixmatch` (ID 6)**: Loaded only when `MUSIXMATCH_TOKEN` is set.
+- **`genius` (ID 1)**: Loaded only when `GENIUS_TOKEN` is set in the environment (`src/sources/__init__.py`).
 - **`apple_music` (ID 8)**: Loaded only when `APPLE_MUSIC_DEVELOPER_TOKEN` or `DEVELOPER_TOKEN` is set.
 - **`melon` (ID 10)**: Requires optional package `selectolax`; skipped with a warning if not installed.
-- **`netease` (ID 4), `megalobiz` (ID 5), `musixmatch` (ID 6)**: Run blocking `syncedlyrics.search()` calls in the default executor with a 15s timeout.
 
 ## Provider Guides
 

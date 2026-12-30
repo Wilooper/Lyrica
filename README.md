@@ -66,7 +66,7 @@ curl "http://localhost:7860/v2/lyrics?artist=Daft+Punk&song=Instant+Crush&tier=w
 }
 ```
 
-> Key query parameters on `GET /v2/lyrics` (aliases: `/lyrics`, `/lyrics/`): `artist`, `song`, `tier` (`plain|line|word|syllable`), `allow_lower`, `lite`, `fields`, `sequence`, `duration`, `fast`, `translate`, `romanize`, `lang`, `config`. See the [Lyrics API Reference](docs/api/lyrics.md).
+> Key query parameters on `GET /lyrics` (aliases: `/lyrics/`, `/v2/lyrics`): `artist`, `song`, `tier` (`plain|line|word|syllable`), `allow_lower`, `lite`, `fields`, `sequence`, `pass`, `duration`, `fast`, `translate`, `romanize`, `lang`, `config`. See the [Lyrics API Reference](docs/api/lyrics.md) and [Learning Path](docs/getting-started/learning-path.md).
 
 ---
 
@@ -76,16 +76,13 @@ Numeric IDs are a stable API contract for `&sequence=<id>` and are never renumbe
 
 | ID | Name | Tiers | Notes |
 |----|------|-------|-------|
-| 1 | `genius` | P | Optional `GENIUS_TOKEN` |
+| 1 | `genius` | P | Token-gated (`GENIUS_TOKEN`) |
 | 2 | `lrclib` | WLP | Free, `not_found_is_404=True`, `fetch_by_id` |
-| 4 | `netease` | LP | Via `syncedlyrics` |
-| 5 | `megalobiz` | LP | Via `syncedlyrics` |
-| 6 | `musixmatch` | LP | Token-gated (`MUSIXMATCH_TOKEN`) |
 | 7 | `lrcmux` | WLP | Free (`api.lrcmux.dev`), `not_found_is_404=True` |
 | 8 | `apple_music` | SWL | Token-gated (`APPLE_MUSIC_DEVELOPER_TOKEN`) |
 | 9 | `kugou` | WLP | Chinese KRC word sync |
 | 10 | `melon` | P | Korean (`utanet_fetcher.py`, requires `selectolax`) |
-| 11 | `better_lyrics` | WLP | Community TTML, `not_found_is_404=True` |
+| 11 | `better_lyrics` | SWLP | Community TTML (supports syllable sync), `not_found_is_404=True` |
 | 12 | `lrc_red` | WLP | Word/line/plain, `not_found_is_404=True` |
 | 14 | `ytmusic` | LP | YouTube Music youtubei JSON API |
 | 15 | `qqmusic` | LP | Chinese |
@@ -94,7 +91,7 @@ Numeric IDs are a stable API contract for `&sequence=<id>` and are never renumbe
 | 18 | `vibe` | LP | Korean |
 | 19 | `lyricsovh` | P | Plain, `not_found_is_404=True` |
 | 20 | `genie` | P | Korean |
-| 21 | `unison` | WLP | Community TTML, `not_found_is_404=True`, `fetch_by_id` |
+| 21 | `unison` | SWLP | Community TTML (supports syllable sync), `not_found_is_404=True`, `fetch_by_id` |
 
 Tiers: **S** = syllable, **W** = word, **L** = line, **P** = plain. See [Providers Overview](docs/providers/overview.md).
 

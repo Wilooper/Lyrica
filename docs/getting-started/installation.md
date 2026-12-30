@@ -32,7 +32,6 @@ pip install -r requirements-dev.txt
 | `orjson>=3.10.0` | Fast JSON serialization | Falls back to stdlib `json` if missing |
 | `rapidfuzz>=3.9.0` | Track/artist similarity scoring | Used by `src/core/verifier.py` |
 | `python-dotenv==1.2.2` | `.env` loading | Read at startup in `src/config.py` |
-| `syncedlyrics==1.0.1` | `netease`, `megalobiz`, `musixmatch` fetchers | Optional; errors classified safely |
 | `selectolax>=0.3.21` | HTML parsing for `melon` | If missing, `melon` is skipped cleanly at startup |
 | `lxml>=5.0.0` | Hardened XML parsing for `apple_music` | Only needed when `APPLE_MUSIC_DEVELOPER_TOKEN` is set |
 | `groq==1.6.0` | Translation & romanization | Active when `GROQ_API_KEY` is configured |
