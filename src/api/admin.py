@@ -19,7 +19,7 @@ from src.proxy_manager import get_proxy_manager
 from src.lyrics_core import _admin_key_ok, _error_details, _sanitize_text
 from src.user_config import get_user_config, reload_user_config
 
-from .deps import _client_key, rate_limit
+from .deps import _client_key, client_ip_info, rate_limit
 from .docs import ADMIN_AUTH, PROXY_BODY_DOC
 from .meta import (
     _now,
@@ -158,6 +158,24 @@ def admin_overview(request: Request):
         "config": get_user_config().to_dict(),
         "index": get_provider_index().get_stats(),
         "recent_logs": get_recent_logs(),
+        "timestamp": _now(),
+    }
+
+
+@router.get("/admin/client-ip", tags=["Admin"], summary="Resolved client IP diagnostics", dependencies=[Depends(rate_limit), *ADMIN_AUTH])
+def admin_client_ip(request: Request):
+    """Show the direct peer, X-Forwarded-For header, and resolved rate-limit key (admin only)."""
+    if not _admin_ok(request):
+        return _unauthorized("Unauthorized — admin key required")
+    info = client_ip_info(request)
+    return {
+        "status": "success",
+        "peer": info["peer"],
+        "header": info["header"],
+        "resolved_key": info["resolved_key"],
+        "client_key": info["resolved_key"],
+        "trusted": info["trusted"],
+        "hops": info["hops"],
         "timestamp": _now(),
     }
 

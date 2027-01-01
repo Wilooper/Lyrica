@@ -46,11 +46,12 @@ Routes use a fast in-process per-worker sliding-window limiter (`src/api/deps.py
 | `LYRICA_RATELIMIT_WINDOW` | `60` | Window size in seconds |
 | `LYRICA_RATELIMIT_MAX_BUCKETS` | `10000` | Maximum tracked client buckets |
 | `LYRICA_RATELIMIT_REDIS` | `false` | Opt-in distributed Redis rate limiting (use only with low-latency Redis) |
-| `TRUSTED_PROXIES` | *(empty)* | Comma-separated CIDRs allowed to supply `X-Forwarded-For` |
+| `TRUSTED_PROXIES` | *(empty)* | Comma-separated CIDRs allowed to supply `X-Forwarded-For` when `TRUSTED_PROXY_HOPS=0` |
+| `TRUSTED_PROXY_HOPS` | `0` | If > 0, take the Nth `X-Forwarded-For` entry from the right (fallback: peer address); host-independent for dynamic proxy IPs |
 
 Admin paths (`/admin`, `/reload`, `/proxy/`) automatically use `max(limit, 120)` requests per window so operators are not throttled during incidents.
 
-When `TRUSTED_PROXIES` contains the peer IP, Lyrica walks `X-Forwarded-For` **right-to-left** and uses the rightmost untrusted valid IP. IPv6 addresses are normalized to `/64`.
+When `TRUSTED_PROXY_HOPS` is `0` and `TRUSTED_PROXIES` contains the peer IP, Lyrica walks `X-Forwarded-For` **right-to-left** and uses the rightmost untrusted valid IP. When `TRUSTED_PROXY_HOPS` is greater than `0`, the Nth entry from the right is used (or the peer if the header is shorter). Ports are stripped from IPv4 and bracketed IPv6 entries, plain IPv6 is preserved, and IPv6 keys are normalized to `/64`. Uvicorn's own proxy-header handling is disabled in `run.py`; direct `uvicorn` launches should use `--no-proxy-headers`.
 
 Rate-limit headers returned on responses:
 

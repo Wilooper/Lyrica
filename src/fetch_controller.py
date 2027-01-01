@@ -771,6 +771,8 @@ async def fetch_lyrics_controller(
 		if (idx_rows and not pass_param)
 		else set()
 	)
+	if neg_skip:
+		meta["not_found"].extend(p for p in source_names if p in neg_skip)
 
 	# ── Build phase list ────────────────────────────────────────────────────
 	if pass_param:

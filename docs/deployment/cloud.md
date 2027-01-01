@@ -12,7 +12,7 @@ The repository includes `render.yaml` targeting a constrained **512 MB RAM** Doc
 - `LYRICA_PROFILE: low` (caps L1 cache at `32 MB`, lookup concurrency at `8`, keepalive at `10`, warmup `false`, `workers=1`)
 - `WEB_CONCURRENCY: "1"` (explicitly keeps a single Uvicorn worker; `run.py` also derives defaults from `resolve_profile().workers`)
 - `LYRICA_DATA_DIR: /data`
-- `TRUST_PROXY: "1"` (also configure `TRUSTED_PROXIES` for strict `X-Forwarded-For` / `CF-IPCountry` validation)
+- `TRUST_PROXY: "1"` and `TRUSTED_PROXY_HOPS: "1"` (host-independent `X-Forwarded-For` resolution for one proxy hop, even when Render's proxy IP is dynamic; use `TRUSTED_PROXY_HOPS=0` + `TRUSTED_PROXIES` if you know proxy CIDRs)
 
 ### Render Persistent Disk Caveat
 
@@ -22,7 +22,7 @@ The repository includes `render.yaml` targeting a constrained **512 MB RAM** Doc
 
 ## Fly.io (`fly.toml` — UNTESTED TEMPLATE)
 
-`fly.toml` builds from `Dockerfile`, runs on internal port `7860`, sets `LYRICA_PROFILE = "balanced"`, `LYRICA_DATA_DIR = "/data"`, `TRUST_PROXY = "1"`, and mounts `lyrica_data` at `/data`. For 512 MB VMs, override `LYRICA_PROFILE = "low"` and `WEB_CONCURRENCY = "1"`.
+`fly.toml` builds from `Dockerfile`, runs on internal port `7860`, sets `LYRICA_PROFILE = "balanced"`, `LYRICA_DATA_DIR = "/data"`, `TRUST_PROXY = "1"`, `TRUSTED_PROXY_HOPS = "1"`, and mounts `lyrica_data` at `/data`. For 512 MB VMs, override `LYRICA_PROFILE = "low"` and `WEB_CONCURRENCY = "1"`.
 
 ## Railway (`railway.toml` — UNTESTED TEMPLATE)
 
@@ -38,7 +38,7 @@ The repository includes `render.yaml` targeting a constrained **512 MB RAM** Doc
 
 1. Set `LYRICA_ENV=production`, `LYRICA_PROFILE=low` (on 512 MB RAM), and `WEB_CONCURRENCY=1`.
 2. Set `ADMIN_KEY` explicitly in platform secrets.
-3. Configure `TRUSTED_PROXIES` to your reverse proxy CIDR/IP range.
+3. Configure `TRUSTED_PROXY_HOPS` (e.g. `1` for a single edge proxy) or `TRUSTED_PROXIES` (CIDR/IP allowlist with hops `0`). If you launch Uvicorn directly instead of `python run.py`, add `--no-proxy-headers`.
 4. Set `LOG_LEVEL=WARNING` (and `LOG_FORMAT=json` if using a log aggregator).
 5. If using Redis, configure `--maxmemory-policy volatile-lru`.
 6. Optionally set `LYRICA_DOCS=false` on public instances if you want to hide Swagger/OpenAPI.

@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import weakref
+from contextlib import asynccontextmanager
 
 from src.logger import get_logger
 from src.config import ADMIN_KEY
@@ -248,6 +249,45 @@ _BG_REFRESH_SEMAPHORES: dict[int, asyncio.Semaphore] = {}
 _BG_TASKS: set[asyncio.Task] = set()
 
 
+class _FlightBox:
+    __slots__ = ("result",)
+
+    def __init__(self) -> None:
+        self.result = None
+
+
+_flight_lock = threading.Lock()
+_flight_boxes: dict[str, _FlightBox] = {}
+
+
+@asynccontextmanager
+async def _shared_flight(key: str, timeout: float = 70.0):
+    box = _FlightBox()
+    with _flight_lock:
+        existing = _flight_boxes.get(key)
+        if existing is not None:
+            box = existing
+        else:
+            _flight_boxes[key] = box
+    leader = False
+    try:
+        async with singleflight.run_async(key, timeout=timeout) as leader:
+            yield leader, box
+    finally:
+        if leader:
+            with _flight_lock:
+                if _flight_boxes.get(key) is box:
+                    _flight_boxes.pop(key, None)
+
+
+def _publish_flight(key: str, box: _FlightBox, value):
+    with _flight_lock:
+        box.result = value
+        if _flight_boxes.get(key) is box:
+            _flight_boxes.pop(key, None)
+    return value
+
+
 def _track_task(task: asyncio.Task) -> None:
     _BG_TASKS.add(task)
     task.add_done_callback(_BG_TASKS.discard)
@@ -385,9 +425,11 @@ async def _get_raw_lyrics_async(
             return lower_tier_fallback[0], lower_tier_fallback[1], target_key, {"outcome": "hit"}
         return None, None, target_key, {"outcome": "not_found"}
 
-    flight_key = f"{target_key}:{wanted}:{sequence or ''}"
-    async with singleflight.run_async(flight_key, timeout=70.0) as leader:
+    flight_key = f"{target_key}:{wanted}:{sequence or ''}:{int(pass_param)}:{(expected_duration_ms or 0) // 5000}"
+    async with _shared_flight(flight_key, timeout=70.0) as (leader, box):
         if not leader:
+            if box.result is not None:
+                return box.result
             rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
             rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
             if rec and _source_matches(rec, sequence, pass_param):
@@ -401,9 +443,9 @@ async def _get_raw_lyrics_async(
         rec_pair = await load_raw_record_async(target_key, min_tier=wanted)
         rec = rec_pair[0] if (rec_pair and not rec_pair[1]) else None
         if rec and _source_matches(rec, sequence, pass_param) and tier_rank(rec.get("tier")) >= tier_rank(wanted):
-            return rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}
+            return _publish_flight(flight_key, box, (rec["result"], rec.get("tier") or "plain", target_key, {"outcome": "hit"}))
         if not rec and await asyncio.to_thread(_negative_hit, target_key, neg_read_scopes):
-            return None, None, target_key, {"outcome": "not_found"}
+            return _publish_flight(flight_key, box, (None, None, target_key, {"outcome": "not_found"}))
 
         meta: dict = {}
         fetch_kwargs = {}
@@ -430,12 +472,12 @@ async def _get_raw_lyrics_async(
         except asyncio.TimeoutError as exc:
             if lower_tier_fallback:
                 meta["outcome"] = "incomplete"
-                return lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta
+                return _publish_flight(flight_key, box, (lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta))
             raise TimeoutError("Request timed out - operation took too long") from exc
 
         if result is not None and not isinstance(result, dict):
             meta["outcome"] = "invalid"
-            return None, None, target_key, meta
+            return _publish_flight(flight_key, box, (None, None, target_key, meta))
 
         if isinstance(result, dict) and result.get("status") == "success" and _has_lyrics_content(result):
             detected = detect_tier(result)
@@ -460,7 +502,7 @@ async def _get_raw_lyrics_async(
                     logger.warning("Raw cache save failed for %r - %r: %s", artist, song, exc)
             if tier_rank(detected) < tier_rank(wanted) and _miss_is_definitive(meta):
                 await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
-            return result, detected, save_key, meta
+            return _publish_flight(flight_key, box, (result, detected, save_key, meta))
 
         if (
             meta.get("outcome") == "not_found"
@@ -483,8 +525,8 @@ async def _get_raw_lyrics_async(
         if lower_tier_fallback:
             if _miss_is_definitive(meta):
                 await asyncio.to_thread(negative_cache.set, upgrade_marker, "tier_unavailable")
-            return lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta
-        return None, None, target_key, meta
+            return _publish_flight(flight_key, box, (lower_tier_fallback[0], lower_tier_fallback[1], target_key, meta))
+        return _publish_flight(flight_key, box, (None, None, target_key, meta))
 
 
 def _get_raw_lyrics(

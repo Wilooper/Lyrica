@@ -17,7 +17,7 @@ Lyrica is a local or self-hosted **REST API** that finds song lyrics for you fro
 Open a terminal inside the project folder and run:
 
 ```bash
-python -m uvicorn src.asgi:app --host 127.0.0.1 --port 7860
+python -m uvicorn src.asgi:app --host 127.0.0.1 --port 7860 --no-proxy-headers
 ```
 
 You should see:

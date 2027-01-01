@@ -49,10 +49,22 @@ Lyrica loads `.env` automatically at startup (`src/config.py`). Secrets and infr
 | `LYRICA_ADMIN_MAX_FAILURES` | `5` | Invalid Bearer tokens allowed before lockout (missing headers do not count) |
 | `LYRICA_ADMIN_FAILURE_WINDOW` | `300` | Failure tracking window in seconds |
 | `LYRICA_ADMIN_LOCKOUT_SECONDS` | `300` | Lockout duration in seconds |
-| `TRUSTED_PROXIES` | `""` | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-For` and `CF-IPCountry` |
+| `TRUSTED_PROXIES` | `""` | Comma-separated proxy IPs/CIDRs trusted for `X-Forwarded-For` and `CF-IPCountry` when `TRUSTED_PROXY_HOPS=0` |
+| `TRUSTED_PROXY_HOPS` | `0` | If > 0, take the Nth `X-Forwarded-For` entry from the right (falls back to the peer when fewer entries exist). Host-independent for platforms with dynamic proxy IPs; overrides `TRUSTED_PROXIES` when > 0 |
 | `LYRICA_DOCS` | `true` | Toggle `/docs`, `/redoc`, and `/openapi.json` (protected by `ADMIN_KEY` when `LYRICA_ENV=production`) |
 | `LYRICA_CORS_ORIGINS` | `""` | Comma-separated allowed CORS origins (disabled when empty) |
 | `PROXY_URL` | `""` | Optional outbound proxy URL (`http`, `https`, or `socks5`) |
+
+### Proxy headers & client IPs
+
+Lyrica resolves the rate-limit/admin-lockout client key in `src/api/deps.py` from the direct peer and `X-Forwarded-For`:
+
+- **Known proxy ranges (`TRUSTED_PROXY_HOPS=0`)**: when the direct peer matches `TRUSTED_PROXIES`, Lyrica walks `X-Forwarded-For` right-to-left and picks the rightmost untrusted valid IP.
+- **Fixed proxy hops (`TRUSTED_PROXY_HOPS=N`)**: take the Nth entry from the right regardless of the proxy's IP address. If the header has fewer entries, the direct peer is used.
+- Ports are stripped (`1.2.3.4:5000` → `1.2.3.4`, `[2001:db8::1]:5000` → `2001:db8::1`); plain IPv6 addresses stay intact (and are normalized to `/64` for the rate-limit key).
+- `X-Forwarded-For` from an untrusted peer is ignored and logs a one-time warning containing the peer only (never the header value).
+- **Uvicorn:** `python run.py` disables Uvicorn's own proxy-header rewriting (`proxy_headers=False`) so it cannot alter the resolved client first. If you run `uvicorn src.asgi:app` directly, pass `--no-proxy-headers`.
+- Diagnose resolution behind a proxy with `GET /admin/client-ip` (admin Bearer token required), which returns the peer, raw header, and resolved key.
 
 ## Provider Tokens & AI
 

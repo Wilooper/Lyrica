@@ -128,6 +128,7 @@ class TestTrustedProxyAndRedisRateLimit:
         monkeypatch.setattr(deps, "_ENABLED", True)
         monkeypatch.setattr(deps, "_LIMIT", 2)
         monkeypatch.setattr(deps, "_get_redis_client", lambda: FakeRedis())
+        monkeypatch.setattr(deps, "_USE_REDIS_RATELIMIT", True)
 
         to_thread_calls = []
         orig_to_thread = asyncio.to_thread

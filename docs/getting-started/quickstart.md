@@ -13,7 +13,7 @@ python run.py
 On **Windows** (recommended single-worker dev server):
 
 ```powershell
-python -m uvicorn src.asgi:app --host 127.0.0.1 --port 7860
+python -m uvicorn src.asgi:app --host 127.0.0.1 --port 7860 --no-proxy-headers
 ```
 
 By default, Lyrica listens on **`http://127.0.0.1:7860`** (override with `PORT`).

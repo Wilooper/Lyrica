@@ -5,7 +5,7 @@ This guide summarizes breaking changes and migration steps when upgrading from o
 ## Key Breaking Changes
 
 1. **FastAPI + Uvicorn (no Flask/Gunicorn)**
-   - Run with `python run.py` or `uvicorn src.asgi:app --host 0.0.0.0 --port 7860`.
+   - Run with `python run.py` or `uvicorn src.asgi:app --host 0.0.0.0 --port 7860 --no-proxy-headers` (Uvicorn proxy-header rewriting must stay disabled so `src/api/deps.py` resolves client IPs consistently).
    - Default port is `7860` (`PORT`).
 2. **Cache schema `CACHE_VERSION = "v8"`**
    - Identity-only raw keys and render-only view keys.
@@ -18,7 +18,7 @@ This guide summarizes breaking changes and migration steps when upgrading from o
    - `/v2/proxy/set` and `/v2/proxy/remove` accept JSON bodies **only** (query param `?proxy=` removed).
    - `ADMIN_KEY` is no longer printed in plaintext to stdout on auto-generation or `cli init`.
    - `cache_stats()` no longer exposes raw Redis exception strings on public endpoints.
-   - `TRUSTED_PROXIES` governs `X-Forwarded-For` (rightmost untrusted hop) and `CF-IPCountry`.
+   - `TRUSTED_PROXIES` governs `X-Forwarded-For` (rightmost untrusted hop) and `CF-IPCountry` when `TRUSTED_PROXY_HOPS=0`; set `TRUSTED_PROXY_HOPS=N` to trust the Nth entry from the right for host-independent proxy setups. `GET /admin/client-ip` reports the resolved peer/header/key.
 5. **Hardware-aware runtime profiles (`LYRICA_PROFILE`)**
    - `run.py` now derives default `WEB_CONCURRENCY` from `resolve_profile().workers` (and lazily exports `app` for `run:app` / Vercel).
    - Cgroup memory `<= 512 MB` now auto-selects `low` (instead of `balanced`).

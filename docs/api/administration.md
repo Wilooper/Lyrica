@@ -52,6 +52,10 @@ Returns a single structured snapshot containing:
 
 Returns SQLite/Redis routing index statistics (row counts, positive/negative counts per provider).
 
+### `GET /admin/client-ip`
+
+Diagnostics for proxy-aware client IP resolution (admin Bearer token required). Returns the direct `peer`, the raw `header` (`X-Forwarded-For`, or `null`), and the `resolved_key` used for rate limiting/admin lockout. Ports are stripped and plain IPv6 is preserved.
+
 ---
 
 ## Cache Management

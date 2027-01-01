@@ -26,6 +26,8 @@ services:
       REDIS_URL: "${REDIS_URL:-}"
       CACHE_TTL: "${CACHE_TTL:-604800}"
       TRUST_PROXY: "${TRUST_PROXY:-1}"
+      TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-0}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
     volumes:
       - lyrica-data:/data
       # Optional: mount a host .lyrica.config read-only when present.

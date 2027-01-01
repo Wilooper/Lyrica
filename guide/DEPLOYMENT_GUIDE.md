@@ -92,6 +92,7 @@ Lyrica ships with `render.yaml` (`UNTESTED TEMPLATE`):
   - `WEB_CONCURRENCY=1`
   - `LYRICA_DATA_DIR=/data`
   - `TRUST_PROXY=1`
+  - `TRUSTED_PROXY_HOPS=1` (host-independent resolution behind Render's single proxy hop)
 - Trade-off: on every redeploy/restart, L3 disk cache and `provider_index.sqlite` reset. (Optionally attach an external `REDIS_URL` to keep cache warm across deploys.)
 
 ### Starter Plan (`plan: starter` — Persistent Disk)
@@ -118,7 +119,8 @@ Set these secrets/flags via your platform's secret manager (never commit `.env`)
 | `LYRICA_PROFILE` | `low` (512 MB) / `balanced` (1–2 GB) | Tunes L1 bytes, concurrency, httpx pool |
 | `WEB_CONCURRENCY` | `1` (on 512 MB) | Avoids duplicate worker RSS |
 | `ADMIN_KEY` | Strong random secret | Protects `/admin/*`, `/cache/clear`, `/v2/proxy/*`, `/config/*` |
-| `TRUSTED_PROXIES` | Your reverse proxy CIDR(s) | Required for safe `X-Forwarded-For` & `CF-IPCountry` handling |
+| `TRUSTED_PROXIES` | Your reverse proxy CIDR(s) | Safe `X-Forwarded-For` & `CF-IPCountry` handling when `TRUSTED_PROXY_HOPS=0` |
+| `TRUSTED_PROXY_HOPS` | `1` behind one proxy, else `0` | Trust the Nth `X-Forwarded-For` entry from the right (host-independent; proxy ports stripped) |
 | `LYRICA_DATA_DIR` | `/data` | Keeps cache, SQLite index, and `admin_key` in one mount |
 | `REDIS_URL` | Optional `rediss://...` | Shared L2 cache & atomic Lua token bucket/SWRR |
 | `GROQ_API_KEY` | Optional `gsk_...` (comma-separated) | Enables `translate=true` / `romanize=true` |
@@ -138,6 +140,9 @@ curl -s https://your-host/v2/capabilities | python -m json.tool
 
 # 3. Admin self-diagnostic (offline check)
 curl -s -H "Authorization: Bearer $ADMIN_KEY" "https://your-host/admin/doctor" | python -m json.tool
+
+# 3b. Verify proxy-aware client IP resolution
+curl -s -H "Authorization: Bearer $ADMIN_KEY" "https://your-host/admin/client-ip" | python -m json.tool
 
 # 4. Web status dashboard
 # Open https://your-host/admin/status in your browser

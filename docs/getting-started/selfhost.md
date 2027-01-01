@@ -58,7 +58,16 @@ After upgrading Lyrica across a `CACHE_VERSION` bump (currently `v8`):
 python -m src.cli migrate-cache
 ```
 
-## 6. Monitoring & Admin Access
+## 6. Proxy-Aware Client IPs
+
+Behind a reverse proxy, configure one of:
+
+- `TRUSTED_PROXY_HOPS=1` (or the number of proxy hops in front of Lyrica) for a host-independent setup where proxy IPs may be dynamic.
+- `TRUSTED_PROXIES=10.0.0.0/8,...` (with `TRUSTED_PROXY_HOPS=0`) when your proxy addresses/CIDRs are known.
+
+`X-Forwarded-For` ports are stripped (`1.2.3.4:5000`, `[2001:db8::1]:5000`) and plain IPv6 is preserved. `python run.py` disables Uvicorn's own proxy-header rewriting; if launching `uvicorn src.asgi:app` directly, pass `--no-proxy-headers`. Verify the result with `GET /admin/client-ip` using your admin Bearer token.
+
+## 7. Monitoring & Admin Access
 
 Retrieve your auto-generated admin key from `$LYRICA_DATA_DIR/admin_key` (or set `ADMIN_KEY` in `.env`), then authenticate via header (never `?key=` in URLs):
 

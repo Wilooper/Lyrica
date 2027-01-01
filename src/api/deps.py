@@ -16,6 +16,10 @@ from collections import deque
 
 from fastapi import HTTPException, Request, Response
 
+from src.logger import get_logger
+
+logger = get_logger("api.deps")
+
 
 def _compute_default_limit(env: str | None = None) -> int:
     """v1 defaults: 60 per minute in production, 15 otherwise."""
@@ -48,10 +52,52 @@ def _parse_trusted_proxies(raw: str) -> list[ipaddress.IPv4Network | ipaddress.I
     return nets
 
 
+def _parse_trusted_proxy_hops(raw: object) -> int:
+    try:
+        return max(0, int(str(raw).strip() or "0"))
+    except (TypeError, ValueError):
+        return 0
+
+
 _TRUSTED_PROXIES = _parse_trusted_proxies(os.getenv("TRUSTED_PROXIES", ""))
+_TRUSTED_PROXY_HOPS_FROM_ENV = _parse_trusted_proxy_hops(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+_TRUSTED_PROXY_HOPS = _TRUSTED_PROXY_HOPS_FROM_ENV
+
+_warned_untrusted_xff_lock = threading.Lock()
+_warned_untrusted_xff_peers: set[tuple[object, str]] = set()
+
+
+def _effective_trusted_proxy_hops() -> int:
+    env_hops = _parse_trusted_proxy_hops(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+    if env_hops != _TRUSTED_PROXY_HOPS_FROM_ENV:
+        return env_hops
+    return _parse_trusted_proxy_hops(_TRUSTED_PROXY_HOPS)
+
+
+def _strip_host_port(raw: str) -> str:
+    """Strip an optional port from IPv4/host or bracketed IPv6, preserving plain IPv6."""
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    if value.startswith("["):
+        end = value.find("]")
+        if end != -1:
+            return value[1:end].strip()
+        return value
+    try:
+        ipaddress.ip_address(value)
+        return value
+    except ValueError:
+        pass
+    if value.count(":") == 1:
+        host, port = value.rsplit(":", 1)
+        if port.isdigit():
+            return host.strip()
+    return value
 
 
 def _is_trusted_proxy(host: str) -> bool:
+    host = _strip_host_port(host)
     if not _TRUSTED_PROXIES or not host:
         return False
     try:
@@ -63,34 +109,86 @@ def _is_trusted_proxy(host: str) -> bool:
 
 def _normalize_ip_key(raw: str) -> str:
     """Normalize IPv6 addresses to /64 so interface-ID rotation cannot bypass limits."""
+    candidate = _strip_host_port(raw)
     try:
-        addr = ipaddress.ip_address(raw)
+        addr = ipaddress.ip_address(candidate)
         if isinstance(addr, ipaddress.IPv6Address):
             return str(ipaddress.IPv6Network((addr, 64), strict=False))
         return str(addr)
     except ValueError:
-        return raw[:_MAX_KEY_LEN]
+        return candidate[:_MAX_KEY_LEN]
 
 
-def _client_key(request: Request) -> str:
-    """Return a bounded client identifier; only trust X-Forwarded-For from known proxies."""
-    peer = (request.client.host if request.client else "") or "unknown"
-    if _is_trusted_proxy(peer):
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            hops = [h.strip()[:_MAX_KEY_LEN] for h in forwarded.split(",") if h.strip()]
+def _warn_untrusted_xff(peer: str) -> None:
+    warn_fn = logger.warning
+    warn_key = getattr(warn_fn, "__func__", warn_fn)
+    marker = (warn_key, peer)
+    with _warned_untrusted_xff_lock:
+        if marker in _warned_untrusted_xff_peers:
+            return
+        if len(_warned_untrusted_xff_peers) >= 1024:
+            return
+        _warned_untrusted_xff_peers.add(marker)
+    logger.warning(
+        "Ignoring X-Forwarded-For from untrusted peer %s; configure TRUSTED_PROXIES or TRUSTED_PROXY_HOPS",
+        peer,
+    )
+
+
+def client_ip_info(request: Request) -> dict:
+    """Resolve the direct peer, X-Forwarded-For header, and bounded client key."""
+    raw_peer = (request.client.host if request.client else "") or "unknown"
+    peer = _strip_host_port(raw_peer) or "unknown"
+    raw_header = request.headers.get("x-forwarded-for")
+    forwarded = (raw_header or "").strip()
+    hops = _effective_trusted_proxy_hops()
+    resolved: str | None = None
+    used_forwarded = False
+
+    if forwarded:
+        entries = [h.strip() for h in forwarded.split(",") if h.strip()]
+        if hops > 0:
+            used_forwarded = True
+            if len(entries) >= hops:
+                candidate = _strip_host_port(entries[-hops])
+                try:
+                    ipaddress.ip_address(candidate)
+                except ValueError:
+                    candidate = ""
+                if candidate:
+                    resolved = _normalize_ip_key(candidate)
+        elif _is_trusted_proxy(peer):
+            used_forwarded = True
             last_valid: str | None = None
-            for candidate in reversed(hops):
+            for raw_hop in reversed(entries):
+                candidate = _strip_host_port(raw_hop)
                 try:
                     ipaddress.ip_address(candidate)
                 except ValueError:
                     continue
                 last_valid = candidate
                 if not _is_trusted_proxy(candidate):
-                    return _normalize_ip_key(candidate)
-            if last_valid is not None:
-                return _normalize_ip_key(last_valid)
-    return _normalize_ip_key(peer)
+                    resolved = _normalize_ip_key(candidate)
+                    break
+            if resolved is None and last_valid is not None:
+                resolved = _normalize_ip_key(last_valid)
+        else:
+            _warn_untrusted_xff(peer)
+
+    if resolved is None:
+        resolved = _normalize_ip_key(peer)
+    return {
+        "peer": peer,
+        "header": raw_header,
+        "resolved_key": resolved,
+        "trusted": used_forwarded,
+        "hops": hops,
+    }
+
+
+def _client_key(request: Request) -> str:
+    """Return a bounded client identifier; only trust X-Forwarded-For from configured proxies/hops."""
+    return client_ip_info(request)["resolved_key"]
 
 
 def client_country(request: Request, default: str = "US") -> str:
@@ -152,7 +250,7 @@ async def rate_limit(request: Request, response: Response) -> None:
     if not _ENABLED:
         return
     key = _client_key(request)
-    path = request.url.path or ""
+    path = getattr(getattr(request, "url", None), "path", "") or ""
     eff_limit = max(_LIMIT, 120) if path.startswith(("/admin", "/reload", "/proxy/")) else _LIMIT
     now = time.time()
 

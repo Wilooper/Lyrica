@@ -3,7 +3,8 @@
 All routes are served natively by FastAPI routers (src/api/*).
 
 Run:
-    uvicorn src.asgi:app --host 0.0.0.0 --port 7860
+    python run.py   (recommended; disables uvicorn proxy-header rewriting)
+    uvicorn src.asgi:app --host 0.0.0.0 --port 7860 --no-proxy-headers
 """
 
 from __future__ import annotations

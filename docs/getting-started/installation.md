@@ -27,7 +27,7 @@ pip install -r requirements-dev.txt
 
 | Package | Purpose | Notes |
 |---------|---------|-------|
-| `fastapi>=0.115`, `uvicorn[standard]>=0.32` | Async ASGI API server | Runs via `python run.py` or `uvicorn src.asgi:app` |
+| `fastapi>=0.115`, `uvicorn[standard]>=0.32` | Async ASGI API server | Runs via `python run.py` or `uvicorn src.asgi:app --no-proxy-headers` |
 | `httpx==0.28.1` | Pooled async HTTP client | One `AsyncClient` per event loop (`src/sources/base_fetcher.py`) |
 | `orjson>=3.10.0` | Fast JSON serialization | Falls back to stdlib `json` if missing |
 | `rapidfuzz>=3.9.0` | Track/artist similarity scoring | Used by `src/core/verifier.py` |
