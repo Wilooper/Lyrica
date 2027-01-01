@@ -16,6 +16,7 @@ import logging
 import re
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("petitlyrics_fetcher")
 
@@ -27,6 +28,24 @@ _MAX_RESULTS = 5
 _LINK_RE = re.compile(r'href="(/lyrics/\d+)"[^>]*>(.*?)</a>', re.S)
 _CANVAS_RE = re.compile(r'<canvas[^>]*id="lyrics"[^>]*>(.*?)</canvas>', re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
+_ARTIST_SPAN_RE = re.compile(
+    r'<span\b[^>]*class="[^"]*\blyrics-list-artist\b[^"]*"[^>]*>(.*?)</span>', re.S | re.I
+)
+_ARTIST_LINK_RE = re.compile(
+    r'<a\b[^>]*href="/lyrics/artist/\d+"[^>]*>(.*?)</a>', re.S | re.I
+)
+_DETAIL_ARTIST_LINK_RE = re.compile(
+    r'<a\b[^>]*href="/lyrics/artist/\d+"[^>]*>(.*?)</a>', re.S | re.I
+)
+_WS_RE = re.compile(r"\s+")
+
+
+def _clean_text(text: str) -> str:
+    return _WS_RE.sub(" ", text or "").strip()
+
+
+def _clean_fragment(fragment: str) -> str:
+    return _clean_text(html.unescape(_TAG_RE.sub("", fragment or "")))
 
 
 class PetitLyricsFetcher(BaseFetcher):
@@ -41,12 +60,26 @@ class PetitLyricsFetcher(BaseFetcher):
             return []
         seen: set[str] = set()
         out: list[dict] = []
-        for href, title_html in _LINK_RE.findall(resp.text):
+        matches = list(_LINK_RE.finditer(resp.text))
+        for index, match in enumerate(matches):
+            href, title_html = match.group(1), match.group(2)
             lid = href.rsplit("/", 1)[-1]
             if lid in seen:
                 continue
             seen.add(lid)
-            out.append({"id": lid, "title": html.unescape(_TAG_RE.sub("", title_html)).strip()})
+            # The artist is rendered next to the title link in the same table row.
+            segment_end = matches[index + 1].start() if index + 1 < len(matches) else len(resp.text)
+            row_end = resp.text.find("</tr>", match.end())
+            if row_end != -1:
+                segment_end = min(segment_end, row_end)
+            segment = resp.text[match.end():segment_end]
+            artist_m = _ARTIST_SPAN_RE.search(segment) or _ARTIST_LINK_RE.search(segment)
+            artist = _clean_fragment(artist_m.group(1)) if artist_m else ""
+            out.append({
+                "id": lid,
+                "title": _clean_fragment(title_html),
+                "artist": artist,
+            })
             if len(out) >= _MAX_RESULTS:
                 break
         low_head = resp.text[:2048].lower()
@@ -61,7 +94,8 @@ class PetitLyricsFetcher(BaseFetcher):
         """Fetch plain lyrics for ``artist`` - ``song`` from PetitLyrics."""
         logger.info("[petitlyrics_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(artist, song))[:_MAX_CANDIDATES]:
+        candidates = await self._search(artist, song)
+        for cand in rank_candidates(artist, song, candidates, limit=_MAX_CANDIDATES):
             resp = await self.http_get(_LYRICS_URL.format(id=cand["id"]), allow_404=True)
             if resp.status_code == 404:
                 continue
@@ -74,8 +108,12 @@ class PetitLyricsFetcher(BaseFetcher):
                 continue
             if looks_like_html_garbage(plain):
                 raise ProviderBadResponse("PetitLyrics returned HTML garbage instead of lyrics")
+            detail_artist_m = _DETAIL_ARTIST_LINK_RE.search(resp.text)
+            detail_artist = _clean_fragment(detail_artist_m.group(1)) if detail_artist_m else ""
             return build_result(
-                source="petitlyrics", artist=cand.get("artist") or cand.get("artistName") or "", title=cand.get("title") or cand.get("name") or "",
+                source="petitlyrics",
+                artist=cand.get("artist") or cand.get("artistName") or detail_artist,
+                title=cand.get("title") or cand.get("name") or "",
                 lyrics=plain, has_timestamps=False,
                 song_id=cand["id"], strategy="candidate_dom",
             )

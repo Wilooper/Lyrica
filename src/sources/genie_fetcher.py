@@ -16,6 +16,7 @@ import logging
 import re
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("genie_fetcher")
 
@@ -69,7 +70,8 @@ class GenieFetcher(BaseFetcher):
         """Fetch plain lyrics for ``artist`` - ``song`` from Genie."""
         logger.info("[genie_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(artist, song))[:_MAX_CANDIDATES]:
+        candidates = await self._search(artist, song)
+        for cand in rank_candidates(artist, song, candidates, limit=_MAX_CANDIDATES):
             resp = await self.http_get(_SONGINFO_URL.format(id=cand["id"]), allow_404=True)
             if resp.status_code == 404:
                 continue

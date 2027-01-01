@@ -20,20 +20,108 @@ No user cookies required. Works in fully unauthenticated mode.
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, ProviderError, build_result, looks_like_html_garbage
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("utanet_fetcher")
 
 _WS_RE = re.compile(r"\s+")
+_TAG_RE = re.compile(r"<[^>]+>")
+_ROW_RE = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S)
+_ROW_TITLE_RE = re.compile(r'<a\b[^>]*class="[^"]*\bfc_gray\b[^"]*"[^>]*>(.*?)</a>', re.S)
+_ROW_ARTIST_DIV_RE = re.compile(
+    r'<div\b[^>]*id=["\']artistName["\'][^>]*>(.*?)</div>', re.S | re.I
+)
+_DETAIL_TITLE_RE = re.compile(
+    r'<div\b[^>]*class=["\'][^"\']*\bsong_name\b[^"\']*["\'][^>]*>(.*?)</div>', re.S | re.I
+)
+_DETAIL_ARTIST_DIV_RE = re.compile(
+    r'<div\b[^>]*class=["\'][^"\']*\bartist\b[^"\']*["\'][^>]*>(.*?)</div>', re.S | re.I
+)
+_DETAIL_ARTIST_LINK_RE = re.compile(
+    r'<a\b[^>]*class=["\'][^"\']*\bartist_name\b[^"\']*["\'][^>]*>(.*?)</a>', re.S | re.I
+)
 
 
 def _clean_text(text: str) -> str:
     return _WS_RE.sub(" ", text or "").strip()
+
+
+def _strip_html(fragment: str) -> str:
+    """Strip tags/entities from a small HTML fragment and collapse whitespace."""
+    cleaned = _TAG_RE.sub("", fragment or "")
+    return _clean_text(html.unescape(cleaned))
+
+
+def _extract_song_id(fragment: str) -> str:
+    for pattern in (
+        r"goSongDetail\(['\"](\d+)['\"]\)",
+        r"songId=(\d+)",
+        r'name=["\']input_check["\'][^>]*value=["\'](\d+)["\']',
+    ):
+        m = re.search(pattern, fragment)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _parse_search_rows(html_text: str) -> list[dict[str, str]]:
+    """Parse Melon song search result rows (title + artist + songId)."""
+    rows: list[dict[str, str]] = []
+    for row in _ROW_RE.findall(html_text):
+        song_id = _extract_song_id(row)
+        if not song_id:
+            continue
+        title_m = _ROW_TITLE_RE.search(row)
+        title = _strip_html(title_m.group(1)) if title_m else ""
+        artist = ""
+        artist_div_m = _ROW_ARTIST_DIV_RE.search(row)
+        if artist_div_m:
+            anchors = re.findall(r"<a\b[^>]*>(.*?)</a>", artist_div_m.group(1), re.S)
+            names: list[str] = []
+            for anchor in anchors:
+                name = _strip_html(anchor)
+                if name and name not in names:
+                    names.append(name)
+            artist = ", ".join(names)
+        rows.append({
+            "title": title,
+            "artist": artist,
+            "songId": song_id,
+            "url": f"https://www.melon.com/song/detail.htm?songId={song_id}",
+        })
+    return rows
+
+
+def _parse_detail_metadata(html_text: str) -> tuple[str, str]:
+    """Parse the title and artist shown on a Melon song detail page."""
+    title = ""
+    title_m = _DETAIL_TITLE_RE.search(html_text)
+    if title_m:
+        fragment = re.sub(r"<strong\b[^>]*>.*?</strong>", "", title_m.group(1), flags=re.S | re.I)
+        title = _strip_html(fragment)
+
+    artist = ""
+    artist_div_m = _DETAIL_ARTIST_DIV_RE.search(html_text)
+    if artist_div_m:
+        div_html = artist_div_m.group(1)
+        anchors = _DETAIL_ARTIST_LINK_RE.findall(div_html)
+        names: list[str] = []
+        for anchor in anchors:
+            name = _strip_html(anchor)
+            if name and name not in names:
+                names.append(name)
+        if names:
+            artist = ", ".join(names)
+        else:
+            artist = _strip_html(div_html)
+    return title, artist
 
 
 _BASE_URL = "https://www.melon.com"
@@ -72,7 +160,7 @@ class UtanetFetcher(BaseFetcher):
         if not candidates:
             return None
 
-        for cand in candidates[:3]:
+        for cand in rank_candidates(artist, song, candidates, limit=3):
             result = await self._try_candidate(cand, artist, song)
             if result:
                 return result
@@ -114,36 +202,30 @@ class UtanetFetcher(BaseFetcher):
         except Exception:
             return []
 
-        candidates: list[dict[str, str]] = []
-        for node in tree.css("a[href*='songId'], a[href*='goSongDetail']"):
-            href = node.attributes.get("href", "")
-            title = node.text().strip()
-            if not title or not href:
-                continue
+        candidates = _parse_search_rows(html)
+        if not candidates:
+            # Minimal/anchor-only pages (and old keyword-search markup).
+            for node in tree.css("a[href*='songId'], a[href*='goSongDetail']"):
+                href = node.attributes.get("href", "")
+                title = node.text().strip()
+                if not title or not href:
+                    continue
 
-            song_id = None
-            m = re.search(r"songId=(\d+)", href)
-            if m:
-                song_id = m.group(1)
-            else:
-                m = re.search(r"goSongDetail\(['\"](\d+)['\"]\)", href)
-                if m:
-                    song_id = m.group(1)
+                song_id = _extract_song_id(href)
+                if not song_id:
+                    continue
 
-            if not song_id:
-                continue
-
-            candidates.append({
-                "title": _clean_text(title),
-                "artist": "",
-                "songId": song_id,
-                "url": f"https://www.melon.com/song/detail.htm?songId={song_id}",
-            })
+                candidates.append({
+                    "title": _clean_text(title),
+                    "artist": "",
+                    "songId": song_id,
+                    "url": f"https://www.melon.com/song/detail.htm?songId={song_id}",
+                })
 
         seen: set[str] = set()
         unique: list[dict[str, str]] = []
         for c in candidates:
-            if c["songId"] not in seen:
+            if c["songId"] not in seen and c.get("title"):
                 seen.add(c["songId"])
                 unique.append(c)
         if not unique:
@@ -153,7 +235,7 @@ class UtanetFetcher(BaseFetcher):
                 raise ProviderBadResponse(self.source_name, "Unexpected JSON response from Melon search")
             if ("<html" in low or "<!doctype" in low) and "melon" not in low:
                 raise ProviderBadResponse(self.source_name, "Unexpected HTML error page from Melon search")
-        return unique[:3]
+        return unique[:10]
 
     async def _try_candidate(
         self, cand: dict[str, str], artist: str, song: str
@@ -178,6 +260,10 @@ class UtanetFetcher(BaseFetcher):
         if not lyric_el:
             return None
 
+        detail_title, detail_artist = _parse_detail_metadata(html)
+        result_title = detail_title or cand.get("title") or ""
+        result_artist = detail_artist or cand.get("artist") or ""
+
         lyric_text = lyric_el.text(separator="\n", strip=True)
         if not lyric_text:
             return None
@@ -191,8 +277,8 @@ class UtanetFetcher(BaseFetcher):
 
         return build_result(
             source="melon",
-            artist=cand.get("artist") or "",
-            title=cand.get("title") or "",
+            artist=result_artist,
+            title=result_title,
             lyrics=plain_text,
             has_timestamps=False,
             timed_lyrics=None,

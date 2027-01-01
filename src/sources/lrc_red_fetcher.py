@@ -16,6 +16,7 @@ import logging
 from urllib.parse import quote
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("lrc_red_fetcher")
 
@@ -80,7 +81,8 @@ class LrcRedFetcher(BaseFetcher):
         except Exception as exc:
             raise ProviderBadResponse(f"Lrc.red invalid JSON: {exc}") from exc
 
-        for cand in hits[:_MAX_CANDIDATES]:
+        hits = [cand for cand in hits if isinstance(cand, dict) and cand.get("isrc")]
+        for cand in rank_candidates(artist, song, hits, limit=_MAX_CANDIDATES):
             isrc = cand.get("isrc")
             if not isrc:
                 continue

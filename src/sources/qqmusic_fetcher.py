@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result, looks_like_html_garbage, parse_lrc
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("qqmusic_fetcher")
 
@@ -84,7 +85,7 @@ class QQMusicFetcher(BaseFetcher):
         logger.info("[qqmusic_fetcher] searching: %s", query)
 
         candidates = await self._search_smartbox(query) or await self._search_musicu(query)
-        for cand in candidates[:_MAX_CANDIDATES]:
+        for cand in rank_candidates(artist, song, candidates, limit=_MAX_CANDIDATES):
             resp = await self.http_get(
                 _LYRIC_URL,
                 params={"songmid": cand["mid"], "format": "json", "nobase64": "1", "g_tk": "5381"},
