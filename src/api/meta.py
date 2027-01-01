@@ -118,31 +118,23 @@ def provider_details() -> dict:
     return details
 
 
-def _compute_health_status(details: dict) -> tuple[str, int]:
+def _compute_health_status(details: dict, *, cache_ok: bool = True) -> tuple[str, int]:
     """Compute ('healthy' | 'unhealthy' | 'critical', active_count).
 
-    - healthy: most providers are working, cache is working, and AI works
-      (including BYOK when no server Groq key is configured).
-    - unhealthy: some providers are degraded/held/disabled or cache pressure is high.
+    - healthy: most providers are working and the cache subsystem is reachable.
+      A full memory LRU is normal, so L1 usage does not affect health.
+    - unhealthy: some providers are degraded/held/disabled.
     - critical: no working providers or cache subsystem failure.
     """
     total = len(details)
     active = sum(1 for info in details.values() if info.get("enabled"))
     healthy = sum(1 for info in details.values() if info.get("status") == "healthy")
 
-    cache_ok = True
-    try:
-        cs = cache_stats()
-        l1_max = cs.get("l1_max_bytes") or 0
-        l1_bytes = cs.get("l1_bytes") or 0
-        if l1_max > 0 and l1_bytes >= l1_max * 0.98:
-            cache_ok = False
-    except Exception:
-        return "critical", active
-
     if total == 0 or active == 0:
         return "critical", active
-    if not cache_ok or healthy < max(1, int(total * 0.7)):
+    if not cache_ok:
+        return "critical", active
+    if healthy < max(1, int(total * 0.7)):
         return "unhealthy", active
     return "healthy", active
 
@@ -155,7 +147,13 @@ async def health():
     exposing internal Redis, cache breakdown, or sensitive configuration.
     """
     details = provider_details()
-    status, active = _compute_health_status(details)
+    try:
+        # cache_stats() may scan Redis keys; keep it off the event loop.
+        await asyncio.to_thread(cache_stats)
+        cache_ok = True
+    except Exception:
+        cache_ok = False
+    status, active = _compute_health_status(details, cache_ok=cache_ok)
     try:
         server_ai = get_key_manager().has_keys
     except Exception:

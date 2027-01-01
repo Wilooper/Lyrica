@@ -27,6 +27,9 @@ This guide summarizes breaking changes and migration steps when upgrading from o
    - `/suggestion` removed.
    - `/api/jiosaavn/*` return `410 Gone`.
    - No Supabase / Postgres dependency exists in `2.0.0b1`.
+7. **Lyrics response format and removed query flags**
+   - `/lyrics/` (and `/lyrics`) returns the **v2 format**, not the v1 JSON format; it matches `/v2/lyrics`. Update clients that parse the v1 response shape.
+   - `word=true` and `syllabus=true` are now ignored. Use `tier=word` / `tier=syllable` instead.
 
 ## Upgrade Checklist
 

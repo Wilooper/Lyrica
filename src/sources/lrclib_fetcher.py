@@ -123,7 +123,7 @@ class LRCLIBFetcher(BaseFetcher):
         return await self._fetch_with_client(None, artist, song, timestamps, duration_ms=duration_ms, word_level=word_level)
 
     async def _get(self, client: httpx.AsyncClient | None, params: dict) -> dict | None:
-        """GET /api/get with one cheap retry for flaky keep-alive connections."""
+        """GET /api/get with one retry for timeouts, connection errors, and 5xx."""
         last_err: ProviderError | None = None
         for attempt in range(2):
             try:
@@ -142,8 +142,24 @@ class LRCLIBFetcher(BaseFetcher):
                     raise ProviderRateLimited(_parse_retry_after(response.headers.get("Retry-After")))
                 if response.status_code >= 500:
                     last_err = ProviderHTTPError(response.status_code)
+                    if attempt == 0:
+                        logger.warning("LRCLIB get HTTP %d (attempt %d)", response.status_code, attempt + 1)
                     continue
                 raise ProviderHTTPError(response.status_code)
+            except ProviderRateLimited:
+                raise
+            except ProviderHTTPError as exc:
+                if exc.status < 500:
+                    raise
+                last_err = exc
+                if attempt == 0:
+                    logger.warning("LRCLIB get HTTP %d (attempt %d)", exc.status, attempt + 1)
+            except ProviderTimeout as exc:
+                last_err = exc
+                logger.warning("LRCLIB get timed out (attempt %d)", attempt + 1)
+            except ProviderConnectError as exc:
+                last_err = exc
+                logger.warning("LRCLIB get transport error: %s", exc)
             except ProviderError:
                 raise
             except httpx.TimeoutException as exc:

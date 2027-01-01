@@ -22,7 +22,7 @@ The repository includes `render.yaml` targeting a constrained **512 MB RAM** Doc
 
 ## Fly.io (`fly.toml` — UNTESTED TEMPLATE)
 
-`fly.toml` builds from `Dockerfile`, runs on internal port `7860`, sets `LYRICA_PROFILE = "balanced"`, `LYRICA_DATA_DIR = "/data"`, `TRUST_PROXY = "1"`, `TRUSTED_PROXY_HOPS = "1"`, and mounts `lyrica_data` at `/data`. For 512 MB VMs, override `LYRICA_PROFILE = "low"` and `WEB_CONCURRENCY = "1"`.
+`fly.toml` builds from `Dockerfile`, runs on internal port `7860`, sets `LYRICA_PROFILE = "balanced"`, `LYRICA_DATA_DIR = "/data"`, `TRUST_PROXY = "1"`, `TRUSTED_PROXY_HOPS = "2"`, and mounts `lyrica_data` at `/data`. Use **2 hops** on Fly because Fly appends the app's own address as the last `X-Forwarded-For` entry, so the real client is second from the right. For 512 MB VMs, override `LYRICA_PROFILE = "low"` and `WEB_CONCURRENCY = "1"`.
 
 ## Railway (`railway.toml` — UNTESTED TEMPLATE)
 

@@ -7,7 +7,7 @@ This guide summarizes the breaking changes, deprecations, new environment variab
 | Area | v1 | v2-beta |
 |------|----|---------|
 | Default port | `5000` (Flask) | `7860` (FastAPI + Uvicorn ASGI) |
-| Lyrics endpoints | `/lyrics/` (v1 JSON format) | `/lyrics/` (v1-compatible format) and `/v2/lyrics` (compact format) |
+| Lyrics endpoints | `/lyrics/` (v1 JSON format) | `/lyrics/` (v2 format, not v1) and `/v2/lyrics` (compact v2 format) |
 | Removed providers | `netease`, `megalobiz`, `musixmatch` active | Removed / deprecated in default v2 routing |
 | Removed endpoints | `/suggestion`, `/api/jiosaavn/*` | Removed |
 | Removed query params | `?key=`, `?proxy=` | Removed for security (use `Authorization: Bearer` / `X-ADMIN-KEY` and `PROXY_URL`) |
@@ -16,7 +16,8 @@ This guide summarizes the breaking changes, deprecations, new environment variab
 ## Endpoints
 
 - **`/v2/lyrics`** — New compact response format with `tier` (`plain`, `line`, `word`, `syllable`), `allow_lower`, `lite`, `fields`, `sequence`, `duration`, `fast`, `translate`, `romanize`, and `lang`.
-- **`/lyrics/`** (and `/lyrics`) — Preserved for v1-compatible response format during migration.
+- **`/lyrics/`** (and `/lyrics`) — Returns the **v2 format** (the same compact format as `/v2/lyrics`), not the v1 JSON format. Update clients that still parse the old v1 shape.
+- **`word=true` and `syllabus=true`** — These legacy query flags are now ignored on `/lyrics` (and its aliases). Use `tier=word` / `tier=syllable` instead.
 - **Removed endpoints** — `/suggestion` and `/api/jiosaavn/*` have been removed.
 
 ## Providers
@@ -46,7 +47,7 @@ docker compose --profile redis up -d
 ## Upgrade Checklist
 
 1. Update reverse proxies, load balancers, and health checks to target port **`7860`**.
-2. Migrate clients to **`/v2/lyrics`** (compact format) where possible; keep `/lyrics/` only for legacy v1 consumers.
+2. Migrate clients to the v2 response format: both `/v2/lyrics` and `/lyrics/` return v2 (not v1). Replace `word=true` / `syllabus=true` with `tier=word` / `tier=syllable`.
 3. Remove references to `/suggestion`, `/api/jiosaavn/*`, `?key=`, and `?proxy=`.
 4. Remove `netease`, `megalobiz`, and `musixmatch` from any custom `sequence` values or client configs.
 5. Configure `TRUST_PROXY=1` and `TRUSTED_PROXIES` when running behind nginx, Caddy, or Cloudflare.

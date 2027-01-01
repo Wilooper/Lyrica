@@ -10,7 +10,9 @@ primary_region = "iad"
   LYRICA_DATA_DIR = "/data"
   LYRICA_PROFILE = "balanced"
   TRUST_PROXY = "1"
-  TRUSTED_PROXY_HOPS = "1"
+  # Fly appends the app's own address as the last X-Forwarded-For entry,
+  # so the real client is the 2nd hop from the right.
+  TRUSTED_PROXY_HOPS = "2"
 
 [http_service]
   internal_port = 7860

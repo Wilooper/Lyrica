@@ -135,11 +135,32 @@ def _warn_untrusted_xff(peer: str) -> None:
     )
 
 
+def _forwarded_for_header(request: Request) -> str | None:
+    """Return all X-Forwarded-For header lines joined in order, with dict fallback."""
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return None
+    getlist = getattr(headers, "getlist", None)
+    if callable(getlist):
+        try:
+            values = getlist("x-forwarded-for")
+        except Exception:
+            values = None
+        if isinstance(values, str):
+            values = [values]
+        if values:
+            parts = [str(v).strip() for v in values if str(v).strip()]
+            if parts:
+                return ", ".join(parts)
+    getter = getattr(headers, "get", None)
+    return getter("x-forwarded-for") if callable(getter) else None
+
+
 def client_ip_info(request: Request) -> dict:
     """Resolve the direct peer, X-Forwarded-For header, and bounded client key."""
     raw_peer = (request.client.host if request.client else "") or "unknown"
     peer = _strip_host_port(raw_peer) or "unknown"
-    raw_header = request.headers.get("x-forwarded-for")
+    raw_header = _forwarded_for_header(request)
     forwarded = (raw_header or "").strip()
     hops = _effective_trusted_proxy_hops()
     resolved: str | None = None
