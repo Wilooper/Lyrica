@@ -15,7 +15,7 @@ sync level (plain / line / word / syllable) each natively offers.
 | Lrcmux | line, word | none | Musixmatch via api.lrcmux.dev. |
 | Musixmatch | line | token (paid) | Commercial; free tier is preview-only. |
 | Apple Music | line, word, syllable | developer token | TTML; richest sync. |
-| YouTube Music (ytmusic) | line, plain | none | youtubei JSON API; lyrics via LyricFind/Musixmatch. |
+| YouTube Music (ytmusic) | plain | none | youtubei JSON API; lyrics via LyricFind/Musixmatch. |
 | Lrc.red | line, word | none | Structured `lines[]` with word timing. |
 | Kugou | line, word | none | KRC format (XOR+zlib). |
 | Melon | line | none | Korean; DOM scrape. |

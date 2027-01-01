@@ -67,7 +67,7 @@ def _extract_lyrics_from_json(json_obj: Any) -> str | None:
 class YTMusicProvider:
     name = "ytmusic"
     sequence_id = 14
-    tiers = frozenset({"line", "plain"})
+    tiers = frozenset({"plain"})
     regions = ()
     scripts = ()
     default_rpm = 30

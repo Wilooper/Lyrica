@@ -58,6 +58,7 @@ from .base_fetcher import (
     _parse_retry_after,
     build_result,
 )
+from .candidate_ranking import rank_candidates
 
 logger = get_logger("apple_music_fetcher")
 
@@ -911,19 +912,11 @@ class AppleMusicFetcher(BaseFetcher):
                 return None
 
             # ── Step 2: Try each search result for lyrics ────────────────
-            # Prefer exact artist match
-            artist_lower = artist.lower()
-            ranked: list[dict[str, Any]] = []
-            for s in songs:
-                s_artist = s.get("artistName", "").lower()
-                if artist_lower in s_artist:
-                    ranked.insert(0, s)
-                else:
-                    ranked.append(s)
+            ranked = rank_candidates(artist, song, songs, limit=3)
 
             ttml_text = None
             matched_song = None
-            for song_info in ranked[:3]:
+            for song_info in ranked:
                 song_id = song_info.get("id")
                 if not song_id:
                     continue

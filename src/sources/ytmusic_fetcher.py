@@ -18,6 +18,7 @@ import re
 from typing import Any
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("ytmusic_fetcher")
 
@@ -83,7 +84,7 @@ def _extract_lyrics_from_json(json_obj: Any) -> tuple[str | None, list[dict] | N
 
 class YTMusicFetcher(BaseFetcher):
     source_name = "ytmusic"
-    tiers = ('line', 'plain')  # best-first native sync tiers (S=syllable W=word L=line P=plain)
+    tiers = ('plain',)  # best-first native sync tiers (S=syllable W=word L=line P=plain)
 
     async def _post(self, _client, url: str, body: dict):
         return await self.http_post(url, json=body, headers=_HEADERS, allow_404=True)
@@ -186,7 +187,8 @@ class YTMusicFetcher(BaseFetcher):
         """Fetch lyrics for ``artist`` - ``song`` from YouTube Music."""
         logger.info("[ytmusic_fetcher] searching: %s - %s", artist, song)
 
-        for cand in (await self._search(None, artist, song))[:_MAX_CANDIDATES]:
+        candidates = await self._search(None, artist, song)
+        for cand in rank_candidates(artist, song, candidates, limit=_MAX_CANDIDATES):
             browse_id = await self._lyrics_browse_id(None, cand["videoId"])
             if not browse_id:
                 continue

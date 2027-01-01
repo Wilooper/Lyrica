@@ -99,7 +99,7 @@ def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
         words: list[dict[str, Any]] = []
         plain_parts: list[str] = []
         for wm in _KRC_WORD_RE.finditer(remaining):
-            w_start = int(wm.group(1))
+            w_start = line_start_ms + int(wm.group(1))
             w_dur = int(wm.group(2))
             w_text = wm.group(3)
             if w_text:

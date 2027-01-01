@@ -25,7 +25,7 @@ Sync coverage (highest level each source can produce):
 | 3 | netease | CN | L, P | none | Large Chinese catalogue (LRC). |
 | 4 | megalobiz | Global | L, P | none | User-contributed LRC. |
 | 5 | lrcmux | Global | L, W | none | Musixmatch via api.lrcmux.dev; `level=word` for word sync. |
-| 6 | ytmusic | Global | L (best-effort), P | none | youtubei JSON; lyrics via LyricFind/Musixmatch. Usually plain. |
+| 6 | ytmusic | Global | P | none | youtubei JSON; lyrics via LyricFind/Musixmatch. |
 | 7 | lrc_red | Global | L, W | none | Structured `lines[]` with word timing. |
 | 8 | kugou | CN | L, W | none | KRC format (XOR + zlib). |
 | 9 | melon | KR | P | none | Melon detail page (plain text only). |

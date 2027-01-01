@@ -40,6 +40,7 @@ from typing import Any
 import httpx
 
 from .base_fetcher import BaseFetcher, ProviderBadResponse, build_result
+from .candidate_ranking import rank_candidates
 
 logger = logging.getLogger("kugou_fetcher")
 
@@ -70,6 +71,51 @@ def _decrypt_krc(content_b64: str) -> str:
         return zlib.decompress(raw).decode("utf-8", errors="replace")
     except Exception as exc:
         raise ProviderBadResponse(f"Kugou invalid KRC payload: {exc}") from exc
+
+
+def _kugou_match_title(filename: str, singer: str) -> str:
+    """Extract the song title from Kugou's ``filename`` for matching.
+
+    Kugou search rows usually set ``filename`` to ``"Artist - Title"`` (and
+    sometimes ``"Title - Artist"``), while the output result title keeps the
+    original filename.  Matching only on the title portion avoids comparing
+    the requested song against the artist prefix.
+    """
+    title = _clean_text(filename)
+    artist = _clean_text(singer)
+    if not title or not artist:
+        return title
+    prefix = artist + " - "
+    if title.lower().startswith(prefix.lower()):
+        extracted = title[len(prefix):].strip()
+        return extracted or title
+    suffix = " - " + artist
+    if title.lower().endswith(suffix.lower()):
+        extracted = title[:-len(suffix)].strip()
+        return extracted or title
+    return title
+
+
+def _rank_kugou_candidates(
+    artist: str, song: str, candidates: list[dict[str, Any]], *, limit: int = 3
+) -> list[dict[str, Any]]:
+    if not candidates:
+        return []
+    proxies: list[dict[str, Any]] = []
+    for cand in candidates:
+        proxy = dict(cand)
+        title = _kugou_match_title(str(cand.get("title") or ""), str(cand.get("artist") or ""))
+        if title:
+            proxy["song"] = title
+        proxies.append(proxy)
+    ranked = rank_candidates(artist, song, proxies, limit=limit)
+    if not ranked:
+        # Search metadata can be incomplete for Kugou; preserve the old
+        # first-hit behaviour so the verifier can still judge it.
+        ranked = [dict(cand) for cand in candidates[:limit]]
+    for cand in ranked:
+        cand.pop("song", None)
+    return ranked
 
 
 def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
@@ -104,7 +150,7 @@ def _parse_krc(krc_text: str) -> tuple[str | None, list[dict[str, Any]] | None]:
         plain_parts: list[str] = []
 
         for wm in _KRC_WORD_RE.finditer(remaining):
-            word_start = int(wm.group(1))
+            word_start = line_start_ms + int(wm.group(1))
             word_dur = int(wm.group(2))
             word_text = wm.group(3)
             word_end = word_start + word_dur
@@ -157,7 +203,7 @@ class KugouFetcher(BaseFetcher):
 
     async def fetch(self, artist: str, song: str, timestamps: bool = False) -> dict | None:
         """Fetch lyrics for ``artist`` - ``song`` from Kugou Music."""
-        candidates = await self._search(artist, song)
+        candidates = _rank_kugou_candidates(artist, song, await self._search(artist, song))
         if not candidates:
             return None
 
@@ -222,7 +268,7 @@ class KugouFetcher(BaseFetcher):
             if c["songId"] not in seen:
                 seen.add(c["songId"])
                 unique.append(c)
-        return unique[:3]
+        return _rank_kugou_candidates(artist, song, unique, limit=3)
 
     async def _try_candidate(
         self, cand: dict[str, Any], artist: str, song: str

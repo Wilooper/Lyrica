@@ -16,7 +16,7 @@ Numeric IDs are a stable public API contract for the `sequence` query parameter 
 | 10 | `melon` | `P` | `false` | `1` | No | `KR` | `hangul` | Keyless (requires `selectolax`) |
 | 11 | `better_lyrics` | `SWLP` | `true` | `1` | No | Global | — | Keyless |
 | 12 | `lrc_red` | `WLP` | `true` | `2` | No | Global | — | Keyless |
-| 14 | `ytmusic` | `LP`* | `false` | `1` | No | Global | — | Keyless |
+| 14 | `ytmusic` | `P` | `false` | `1` | No | Global | — | Keyless |
 | 15 | `qqmusic` | `LP` | `false` | `1` | No | `CN` | `han` | Keyless |
 | 16 | `kuwo` | `LP` | `false` | `1` | No | `CN` | `han` | Keyless |
 | 17 | `petitlyrics` | `P` | `false` | `1` | No | `JP` | `kana`, `han` | Keyless |
@@ -24,8 +24,6 @@ Numeric IDs are a stable public API contract for the `sequence` query parameter 
 | 19 | `lyricsovh` | `P` | `true` | `1` | No | Global | — | Keyless |
 | 20 | `genie` | `P` | `false` | `1` | No | `KR` | `hangul` | Keyless |
 | 21 | `unison` | `SWLP` | `true` | `2` | Yes | Global | — | Keyless |
-
-*Note: `ytmusic` declares `tiers = ('line', 'plain')` in `src/sources/ytmusic_fetcher.py`, but its current youtubei JSON extractor only returns plain text. See [YouTube Music](ytmusic.md).*
 
 ### Removed Providers
 

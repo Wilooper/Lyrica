@@ -84,7 +84,7 @@ Numeric IDs are a stable API contract for `&sequence=<id>` and are never renumbe
 | 10 | `melon` | P | Korean (`utanet_fetcher.py`, requires `selectolax`) |
 | 11 | `better_lyrics` | SWLP | Community TTML (supports syllable sync), `not_found_is_404=True` |
 | 12 | `lrc_red` | WLP | Word/line/plain, `not_found_is_404=True` |
-| 14 | `ytmusic` | LP | YouTube Music youtubei JSON API |
+| 14 | `ytmusic` | P | YouTube Music youtubei JSON API |
 | 15 | `qqmusic` | LP | Chinese |
 | 16 | `kuwo` | LP | Chinese |
 | 17 | `petitlyrics` | P | Japanese |
